@@ -77,7 +77,14 @@ function run(name, input, call) {
   if (name === 'transfer_to_human' && call.isPhone && canTransfer()) {
     return { content: 'The call will be transferred when your words have been spoken.', then: { end: 'transferred', transfer: true } };
   }
-  if (name === 'end_call') return { content: 'The call will end when your words have been spoken.', then: { end: String(input.outcome || 'other') } };
+  if (name === 'end_call') {
+    const outcome = String(input.outcome || 'other');
+    // A booking that does not exist must never reach the counsellor's queue.
+    if (outcome === 'callback_booked' && !call.callback) {
+      return fail('No callback is booked yet. Agree a day and time with the caller and call book_callback first, or choose another outcome.');
+    }
+    return { content: 'The call will end when your words have been spoken.', then: { end: outcome } };
+  }
   return fail('That is not possible on this call.');
 }
 

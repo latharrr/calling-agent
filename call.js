@@ -378,6 +378,8 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
 
   function hangUp(outcome, transfer) {
     if (closed) return;
+    // Last line of defence: an outcome the records cannot back up is recorded honestly.
+    if (outcome === 'callback_booked' && !facts.callback) { log('outcome corrected: no callback is booked'); outcome = 'other'; }
     closed = true;
     clearInterval(watchdog); clearTimeout(limit); if (backchannelTimer) clearInterval(backchannelTimer);
     if (turn) { const t = turn; transcript.push({ who: 'agent', text: t.text.trim() }); drop(t); }
