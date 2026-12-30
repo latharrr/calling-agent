@@ -6,6 +6,7 @@ node_modules/
 # caller names, numbers and conversations
 data/
 *.csv
-prompt.txt
+prompt*.txt
+!prompt.example.txt
 *.log
 .DS_Store

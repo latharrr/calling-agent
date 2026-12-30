@@ -14,8 +14,7 @@ function signature(method, url, body, nonce, token) {
   return crypto.createHmac('sha256', token).update(s + '.' + nonce).digest('base64');
 }
 
-// Log-only for now: we compute the signature and print it next to Plivo's, but nothing is
-// rejected until a real call shows our value matching theirs. Then this returns the comparison.
+// Anything that is not signed by Plivo is refused, and the log says why.
 function isFromPlivo(req, body) {
   const nonce = req.headers['x-plivo-signature-v3-nonce'];
   const given = req.headers['x-plivo-signature-v3'];

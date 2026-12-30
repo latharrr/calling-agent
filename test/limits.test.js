@@ -77,4 +77,23 @@ describe('limits and safety', { concurrency: 4 }, () => {
     assert.match(fs.readFileSync(file, 'utf8'), /secret budget/);
     assert.equal(fs.statSync(file).mode & 0o77, 0);
   });
+  test('with storage off, what a caller says is not on disk, but their callback request is', async t => {
+    const w = await world(t, { env: { STORE_LEADS: '0', STORE_TRANSCRIPTS: '0' } });
+    const c = await w.phone(); await openingDone(w, c);
+    w.caller('please call me back, my secret budget is nine lakh');
+    await until(() => w.requests.length, 'a reply'); await sleep(200);
+    c.ws.close(); await until(() => w.events('callback_requested').length, 'the callback request');
+    assert.equal(w.events('callback_requested')[0].phone, '919812345678');
+    assert.equal(w.events('summary').length, 0);
+    assert.doesNotMatch(fs.readFileSync(w.dir + '/events.jsonl', 'utf8'), /secret/);
+    assert.deepEqual(fs.readdirSync(w.dir + '/calls'), []);
+  });
+  test('someone who asked for no more calls does not get a callback request', async t => {
+    const w = await world(t, { claude: (b, n) => n === 1 ? { text: 'Sure.', tools: [['do_not_call', {}]] } : { text: 'Goodbye.' } });
+    const c = await w.phone(); await openingDone(w, c);
+    w.caller('never call me back');
+    await until(() => w.hooks.length || w.events('summary').length, 'the end of the call'); await sleep(200);
+    assert.equal(w.events('call')[0].outcome, 'do_not_call');
+    assert.equal(w.events('callback_requested').length, 0);
+  });
 });

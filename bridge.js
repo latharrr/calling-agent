@@ -70,7 +70,7 @@ async function afterCall({ call, transcript, lead, callback }) {
       store.record('summary', Object.assign({ call: call.call }, notes));
     } catch (e) { console.error('[' + call.call.slice(0, 8) + '] no summary:', e.message); }
   }
-  if (call.callback_asked && !callback) {
+  if (call.callback_asked && !callback && call.outcome !== 'do_not_call') {
     store.record('callback_requested', { call: call.call, phone: (lead && lead.phone) || call.phone });
     console.log('[' + call.call.slice(0, 8) + '] caller asked for a callback and none was booked; number recorded for the counsellor');
   }

@@ -30,12 +30,9 @@ module.exports = {
   PLIVO_URL: env.PLIVO_URL || 'https://api.plivo.com',
 
   LLM_MODEL: env.LLM_MODEL || 'claude-haiku-5-5',
-  // Under 300 a tool call can be cut off half way, so an old MAX_TOKENS=140 is raised.
   MAX_TOKENS: Math.max(140, num('MAX_TOKENS', 140)),
-  // A tool call needs room for its JSON on top of the words, so the request budget is the
-  // reply cap plus this; what is actually spoken is capped separately by SPOKEN_MAX_CHARS.
+  // Added to MAX_TOKENS: a tool call needs room for its JSON on top of the words.
   TOOL_HEADROOM: num('TOOL_HEADROOM', 180),
-  SPOKEN_MAX_CHARS: num('SPOKEN_MAX_CHARS', 220),
   LLM_TIMEOUT_MS: num('LLM_TIMEOUT_MS', 8000),
 
   TTS_MODEL: env.TTS_MODEL || 'bulbul:v4-flash',

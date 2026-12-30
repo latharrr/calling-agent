@@ -42,7 +42,7 @@ async function save(payload) {
   let problem = 'no attempt';
   for (const wait of [0, 2000, 10000]) {
     if (wait) await new Promise(r => setTimeout(r, wait));
-    try { const out = await once('/calls', { method: 'POST', body, timeout: 8000 }); log('call saved', payload.call); return { ok: true, out }; }
+    try { const out = await once('/calls', { method: 'POST', body, timeout: 8000 }); log('call saved', payload.id); return { ok: true, out }; }
     catch (e) { problem = e.message; log('save failed:', problem); }
   }
   return { ok: false, problem };
@@ -54,7 +54,7 @@ async function notify(payload) {
   let problem = 'no attempt';
   for (const wait of [0, 2000]) {
     if (wait) await new Promise(r => setTimeout(r, wait));
-    try { await once('/notify', { method: 'POST', body, timeout: 8000 }); log('counsellor notified', payload.call); return { ok: true }; }
+    try { await once('/notify', { method: 'POST', body, timeout: 8000 }); log('counsellor notified', payload.id); return { ok: true }; }
     catch (e) { problem = e.message; log('notify failed:', problem); }
   }
   return { ok: false, problem };

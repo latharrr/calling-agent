@@ -149,4 +149,23 @@ describe('conversation', { concurrency: 4 }, () => {
     assert.deepEqual(a.messages.map(says), b.messages.slice(0, a.messages.length).map(says));
     assert.equal(w.stt[0].query.get('stream_type'), 'fast');
   });
+  test('every word of a long reply is spoken', async t => {
+    const long = 'Canada is a good fit for your profile and most students take a two year course. The tuition is between fifteen and twenty five lakh a year. You will also need an IELTS score of six point five. I have booked your callback for tomorrow at four in the evening with our counsellor.';
+    const w = await world(t, { claude: () => ({ text: long }) });
+    const c = await w.phone(); await openingDone(w, c);
+    const said = () => w.tts.flatMap(s => s.said).join('');
+    w.caller('tell me about canada please');
+    await until(() => said().includes('our counsellor.'), 'the end of the reply');
+    assert.ok(said().includes(long), said());
+  });
+  test('a thank-you keeps the line open and a goodbye closes it', async t => {
+    const w = await world(t, { claude: (b, n) => ({ text: n === 1 ? 'Shukriya Rahul.' : 'Okay Rahul, bye!' }) });
+    const c = await w.phone(); await openingDone(w, c);
+    w.caller('my name is rahul');
+    await until(() => w.requests.length === 1, 'the thank-you'); await sleep(1500);
+    assert.equal(w.events('call').length, 0, 'hung up on a thank-you');
+    w.caller('that is all from my side');
+    await until(() => w.events('call').length, 'the hangup');
+    assert.equal(w.events('call')[0].outcome, 'agent_goodbye');
+  });
 });

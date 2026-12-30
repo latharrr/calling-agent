@@ -107,21 +107,20 @@ branch, and why:
 | setting | live value | why |
 | --- | --- | --- |
 | `PER_IP` | `0`, and the check is skipped when it is 0 | the owner asked for no per-caller rate limit; the only ceilings are 25 concurrent calls and 1440 minutes a day, which cannot refuse a normal day |
-| `MAX_TOKENS` | `140`, plus `TOOL_HEADROOM` 180 for the request, with `SPOKEN_MAX_CHARS` 220 on what is actually said | a tool call needs room for its JSON; the caller still hears only the first two sentences |
+| `MAX_TOKENS` | `140`, plus `TOOL_HEADROOM` 180 for the request | a tool call needs room for its JSON; the rules in `brain.js` keep replies to one or two sentences, and everything the model writes is spoken |
 | `QUIET_MS` | `700` (was 1500) | the pause after the last audio that ends a spoken turn; 1500 made the next turn feel late |
 | `OPENING` | set in `.env` to the Grad Globe opening with "I keep a written note of this call" | the prompt tells the model it has already said this line, so the two must match; and the call is transcribed, not recorded |
-| `STORE_LEADS`, `STORE_TRANSCRIPTS` | `0` | no student data is written until the client answers the consent question |
+| `STORE_LEADS`, `STORE_TRANSCRIPTS` | `0` | until the client answers the consent question, no lead, transcript or call summary is written here. Phone numbers still are (call, dial, callback and do-not-call records need them), and so is the time and reason of a booked callback. `WEBHOOK_URL`, if set, still gets the lead and summary |
 | `SILENCE_MS_PHONE` | `500` | the phone path gives the caller more room than the page (300); 350 was measured and gave nothing but more cut-offs |
 | `STREAM` content type | `audio/x-l16;rate=16000`, and the bridge follows whatever `mediaFormat` Plivo actually sends | Plivo honours wideband; the bridge stays correct if it falls back to mu-law |
 | voice sockets | a warm spare socket per call | an interruption moves to an already-open socket instead of paying for a connection |
 | caller-talking hold | `600 ms` | the agent does not start talking over a caller who has begun again; 1500 held replies for seconds |
-| goodbye | the call ends when the goodbye audio has finished | she used to say goodbye and leave the line open |
 | dead voice | the call ends with `voice_unavailable` | a voice provider outage must not leave a caller on a silent line |
 | callback | `book_callback` is required when a caller asks, with a `callback_requested` row if it still fails | the request must never exist only as a sentence in a summary |
 | `STT_KEYTERMS` | 26 domain words in `.env` | names, countries, courses and tests the recogniser should expect |
 | `STT QUIET` | logged when audio arrives but the recogniser says nothing for 10 s | the failure that made a call look like it had stopped listening |
 | logging | per turn: turn number, word and character counts, timings, outcome. No transcript text | the server claims to write no student data, so the log must not contain their words |
-| goodbye | only a real closing turn ends the call: the farewell must be the last sentence, not a question, and short | a passing "bye" mid-sentence used to hang up on people |
+| goodbye | the call ends once a real closing turn has been spoken: the last sentence is a farewell, short, and not a question | a passing "bye" or a plain "shukriya" must not hang up on people, and a real goodbye must not leave the line open |
 | signature without a token | refused and logged loudly | failing closed is right for a phone line we control |
 | student database | `CRM_ENABLED=0`, design in `docs/crm-integration.md`, mock at `tools/mock-crm.js` | built, off, and inert until the client gives an endpoint and answers consent |
 

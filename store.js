@@ -11,6 +11,7 @@ fs.mkdirSync(CALLS, { recursive: true, mode: 0o700 });
 function record(type, data) {
   const event = Object.assign({ at: new Date().toISOString(), type }, data);
   if (type === 'lead' && !cfg.STORE_LEADS) { console.log('[store] lead not written: STORE_LEADS is off'); return event; }
+  if (type === 'summary' && !cfg.STORE_TRANSCRIPTS) return event;   // it retells the conversation
   fs.appendFileSync(EVENTS, JSON.stringify(event) + '\n', { mode: 0o600 });
   return event;
 }
