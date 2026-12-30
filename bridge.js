@@ -122,8 +122,15 @@ async function noteOwner(payload) {
       console.error('[' + payload.id.slice(0, 8) + '] owner SMS failed: HTTP ' + r.status + ' ' + (await r.text()).slice(0, 120));
     } catch (e) { console.error('[' + payload.id.slice(0, 8) + '] owner SMS failed:', e.message); }
   }
-  fs.writeFileSync(path.join(cfg.DATA_DIR, 'last-note.json'), JSON.stringify({ at: new Date().toISOString(), call: payload.id, to: to || null, text }, null, 1), { mode: 0o600 });
-  console.log('[' + payload.id.slice(0, 8) + '] owner note ready (' + text.length + ' chars)');
+  // A small ring of undelivered notes: the owner's channel is not wired yet, so the agent that
+  // reports to him picks these up. Ten at most, oldest dropped.
+  const file = path.join(cfg.DATA_DIR, 'notes.json');
+  let queue = [];
+  try { queue = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { queue = []; }
+  if (!Array.isArray(queue)) queue = [];
+  queue.push({ at: new Date().toISOString(), call: payload.id, to: to || null, text });
+  fs.writeFileSync(file, JSON.stringify(queue.slice(-10), null, 1), { mode: 0o600 });
+  console.log('[' + payload.id.slice(0, 8) + '] owner note ready (' + text.length + ' chars, ' + Math.min(queue.length, 10) + ' waiting)');
 }
 async function notify(payload) {
   if (!cfg.WEBHOOK_URL) return;
