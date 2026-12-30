@@ -61,7 +61,10 @@ function cutSpeech(pending, first) {
   const cut = pending.length > MAX_PIECE ? pending.lastIndexOf(' ', MAX_PIECE) : -1;
   return cut < 1 ? ['', pending] : [pending.slice(0, cut + 1), pending.slice(cut + 1)];
 }
-const forVoice = t => t.replace(/[*_#`~]+/g, '');
+// The voice reads a Devanagari digit as Hindi even inside an English sentence, so digits reach it
+// in Latin form whatever the model wrote.
+const forVoice = t => t.replace(/[*_#`~]+/g, '')
+  .replace(/[\u0966-\u096F]/g, d => String(d.charCodeAt(0) - 0x0966));
 
 const HINGLISH = /[\u0900-\u097F]|\b(hai|nahi|haan|kya|kaise|mujhe|aap)\b/i;
 
