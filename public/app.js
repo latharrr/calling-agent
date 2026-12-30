@@ -3,7 +3,7 @@
   const statusEl = document.getElementById('status');
   const timerEl = document.getElementById('timer');
   const logEl = document.getElementById('log');
-  let ws = null, ctx = null, stream = null, node = null, src = null, tick = null, sessionSeconds = 1800, running = false, micLevel = 0, micLoudAt = 0;
+  let ws = null, ctx = null, stream = null, node = null, src = null, tick = null, sessionSeconds = 1800, running = false;
 
   const say = html => { statusEl.innerHTML = html; };
   const bubble = (who, text) => {
@@ -13,6 +13,7 @@
     d.textContent = text;
     logEl.appendChild(d);
     logEl.scrollTop = logEl.scrollHeight;
+    return d;
   };
 
   // mu-law (8 kHz) -> Float32
@@ -25,19 +26,16 @@
     }
   })();
 
-  let queue = [], playingUntil = 0, acceptAudio = true, currentTurn = 0, firstReported = false;
-  function enqueueMulaw(b64, meta) {
-    if (!ctx || !acceptAudio) return;
-    if (meta && meta.first && !firstReported) {
-      firstReported = true;
-      const recvAt = performance.now();
-      const m = meta;
-      setTimeout(() => {
-        try {
-          if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'played', turn: m.turn, sentAt: m.sentAt, recv_to_play_ms: Math.round(performance.now() - recvAt), stt: m.stt, llm: m.llm }));
-        } catch (e) {}
-      }, 0);
-    }
+  let agentBubble = null, bubbleTurn = 0;
+  let queue = [], playingUntil = 0, currentTurn = 0, marked = 0;
+  // Tells the server that everything it sent for this turn has been heard.
+  function confirmPlayed() {
+    if (!marked || queue.length || !ws || ws.readyState !== 1) return;
+    ws.send(JSON.stringify({ type: 'played', turn: marked }));
+    marked = 0;
+  }
+  function enqueueMulaw(b64) {
+    if (!ctx) return;
     const raw = atob(b64);
     const bytes = new Uint8Array(raw.length);
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
@@ -53,11 +51,11 @@
     srcNode.start(startAt);
     playingUntil = startAt + buf.duration;
     queue.push(srcNode);
-    srcNode.onended = () => { queue = queue.filter(n => n !== srcNode); };
+    srcNode.onended = () => { queue = queue.filter(n => n !== srcNode); confirmPlayed(); };
   }
   function stopPlayback() {
     queue.forEach(n => { try { n.stop(); } catch (e) {} });
-    queue = []; playingUntil = 0;
+    queue = []; playingUntil = 0; marked = 0;
   }
 
   function setTimer(seconds) {
@@ -76,6 +74,7 @@
 
   async function start() {
     startBtn.disabled = true;
+    agentBubble = null;   // turn numbers start again with each call
     say('Connecting...');
     try {
       const r = await fetch('/api/allow', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
@@ -95,6 +94,8 @@
         running = true;
         say('<strong>Live.</strong> Speak normally - you can interrupt any time.');
         setTimer(sessionSeconds);
+        startBtn.disabled = false;
+        startBtn.textContent = 'End call';
       };
 
       node.onaudioprocess = e => {
@@ -105,10 +106,6 @@
           const s = Math.max(-1, Math.min(1, f[i]));
           out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
         }
-        let peak = 0;
-        for (let i = 0; i < out.length; i++) { const v = Math.abs(out[i]); if (v > peak) peak = v; }
-        micLevel = peak;
-        if (peak > 1800) micLoudAt = Date.now();
         ws.send(out.buffer);
       };
       source.connect(node);
@@ -117,32 +114,33 @@
       ws.onmessage = ev => {
         let m;
         try { m = JSON.parse(ev.data); } catch (e) { return; }
-        if (m.type === 'stop') {
-          // only treat it as a barge-in if the mic is actually picking up speech,
-          // otherwise the agent's own voice through the speakers cuts it off
-          const loud = Date.now() - micLoudAt < 400;
-          if (loud) { acceptAudio = false; currentTurn = -1; stopPlayback(); }
-        }
         if (m.type === 'heard') bubble('user', m.text);
-        if (m.type === 'say') { acceptAudio = true; currentTurn = m.turn || 0; firstReported = false; if (m.text) bubble('agent', m.text); }
-        if (m.type === 'say_text') { const last = logEl.lastElementChild; if (last && last.classList.contains('agent')) last.textContent = m.text; else bubble('agent', m.text); }
-        if (m.type === 'audio') { if (!m.turn || m.turn === currentTurn) enqueueMulaw(m.audio, m); }
+        if (m.type === 'say') currentTurn = m.turn;
+        if (m.type === 'say_text') {
+          // Sent again with less text when the caller interrupts, so the log shows what was said.
+          if (agentBubble && m.turn === bubbleTurn) { if (m.text) agentBubble.textContent = m.text; else { agentBubble.remove(); agentBubble = null; } }
+          else if (m.text) { agentBubble = bubble('agent', m.text); bubbleTurn = m.turn; }
+        }
+        if (m.type === 'audio' && m.turn === currentTurn) enqueueMulaw(m.audio);
+        if (m.type === 'clear') { currentTurn = -1; stopPlayback(); }
+        if (m.type === 'mark' && m.turn === currentTurn) { marked = m.turn; confirmPlayed(); }
         if (m.type === 'timings') console.log('timings', JSON.stringify(m));
         if (m.type === 'end') {
-          say('<strong>Call ended.</strong> ' + (m.message || '') + ' Refresh to start again.');
+          say('<strong>Call ended.</strong> ' + (m.message || '') + ' Press the button to start again.');
           teardown();
         }
       };
-      ws.onclose = ev => { if (running) { say('<strong>Call ended.</strong> The connection closed' + (ev && ev.code ? ' (code ' + ev.code + ')' : '') + '. Refresh to start again.'); teardown(); } };
-      ws.onerror = () => { say('<strong>Connection problem.</strong> Refresh and try again.'); teardown(); };
+      ws.onclose = ev => { if (running) { say('<strong>Call ended.</strong> The connection closed' + (ev && ev.code ? ' (code ' + ev.code + ')' : '') + '. Press the button to start again.'); teardown(); } };
+      ws.onerror = () => { say('<strong>Connection problem.</strong> Press the button to try again.'); teardown(); };
     } catch (e) {
-      say('<strong>Could not open the microphone.</strong> ' + (e.message || ''));
-      startBtn.disabled = false;
+      say('<strong>Could not start the call.</strong> ' + (e.message || ''));
+      teardown();
     }
   }
 
   function teardown() {
     running = false;
+    if (ws) ws.onclose = ws.onerror = ws.onmessage = null;
     stopPlayback();
     if (tick) { clearInterval(tick); tick = null; }
     timerEl.style.display = 'none';
@@ -151,7 +149,12 @@
     if (ctx) { try { ctx.close(); } catch (e) {} }
     if (ws) { try { ws.close(); } catch (e) {} }
     startBtn.disabled = false;
+    startBtn.textContent = 'Start talking';
   }
 
-  startBtn.addEventListener('click', start);
+  startBtn.addEventListener('click', () => {
+    if (!running) return start();
+    say('<strong>Call ended.</strong> Press the button to start again.');
+    teardown();
+  });
 })();

@@ -1,0 +1,69 @@
+// Settings for the bridge, the dialler and the stats script. Real environment variables win over .env.
+const fs = require('fs');
+const path = require('path');
+
+const envPath = process.env.ENV_FILE || path.join(__dirname, '.env');
+if (fs.existsSync(envPath)) {
+  for (const line of fs.readFileSync(envPath, 'utf8').split('\n')) {
+    const m = line.match(/^([A-Z_0-9]+)=(.*)$/);
+    if (m && !process.env[m[1]]) process.env[m[1]] = m[2].trim();
+  }
+}
+
+const env = process.env;
+function num(name, fallback) {
+  const v = env[name] ? Number(env[name]) : fallback;
+  if (!Number.isFinite(v) || v < 0) throw new Error(name + ' must be a number, got "' + env[name] + '"');
+  return v;
+}
+
+const hours = (env.CALL_HOURS || '10-19').match(/^(\d{1,2})-(\d{1,2})$/);
+if (!hours || +hours[1] >= +hours[2] || +hours[2] > 24) throw new Error('CALL_HOURS must look like 10-19');
+
+module.exports = {
+  SARVAM_KEY: env.SARVAM_KEY,
+  ANTHROPIC_KEY: env.ANTHROPIC_KEY,
+  SARVAM_URL: env.SARVAM_URL || 'wss://api.sarvam.ai',
+  ANTHROPIC_URL: env.ANTHROPIC_URL || 'https://api.anthropic.com',
+  PLIVO_URL: env.PLIVO_URL || 'https://api.plivo.com',
+
+  LLM_MODEL: env.LLM_MODEL || 'claude-haiku-5-5',
+  // Under 300 a tool call can be cut off half way, so an old MAX_TOKENS=140 is raised.
+  MAX_TOKENS: Math.max(300, num('MAX_TOKENS', 400)),
+  LLM_TIMEOUT_MS: num('LLM_TIMEOUT_MS', 8000),
+
+  TTS_MODEL: env.TTS_MODEL || 'bulbul:v4-flash',
+  TTS_SPEAKER: env.TTS_SPEAKER || 'simran_enhi_customer',
+  TTS_MINBUF: num('TTS_MINBUF', 30),
+  SILENCE_MS: num('SILENCE_MS', 300),
+  VAD_THRESHOLD: num('VAD_THRESHOLD', 0.25),
+  STT_KEYTERMS: (env.STT_KEYTERMS || 'GradGlobe,IELTS,TOEFL,PTE,GRE,GMAT,intake,scholarship').split(',').map(s => s.trim()).filter(Boolean).slice(0, 50),
+
+  PORT: num('PORT', 3212),
+  PUBLIC_URL: (env.PUBLIC_URL || 'https://call.143.lat').replace(/\/+$/, ''),
+  KILL_FILE: env.KILL_FILE || '/srv/gradglobe-call/KILL',
+  DATA_DIR: path.resolve(__dirname, env.DATA_DIR || 'data'),
+  RETAIN_DAYS: num('RETAIN_DAYS', 90),
+
+  SESSION_MS: num('SESSION_MS', 1800000),
+  MAX_LIVE: num('MAX_LIVE', 25),
+  PER_IP: num('PER_IP', 3),
+  DAILY_MINUTES: num('DAILY_MINUTES', 600),
+  IDLE_MS: num('IDLE_MS', 8000),
+
+  OPENING: env.OPENING || "Hi, this is Aisha, Grad Globe's AI assistant for studying abroad. We keep a written record of this call. What would you like to study?",
+  REPROMPT: env.REPROMPT || 'Hello, are you still there? Aap line par hain?',
+
+  HUMAN_NUMBER: (env.HUMAN_NUMBER || '').replace(/\D/g, ''),
+  WEBHOOK_URL: env.WEBHOOK_URL || '',
+  WEBHOOK_SECRET: env.WEBHOOK_SECRET || '',
+
+  PLIVO_AUTH_ID: env.PLIVO_AUTH_ID,
+  PLIVO_AUTH_TOKEN: env.PLIVO_AUTH_TOKEN,
+  PLIVO_FROM: (env.PLIVO_FROM || '').replace(/\D/g, ''),
+  CALL_FROM_HOUR: +hours[1],
+  CALL_TO_HOUR: +hours[2],
+  DIAL_CONCURRENCY: Math.max(1, num('DIAL_CONCURRENCY', 1)),
+  MAX_ATTEMPTS: num('MAX_ATTEMPTS', 3),
+  RETRY_MINUTES: num('RETRY_MINUTES', 120)
+};

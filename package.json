@@ -1,5 +1,14 @@
 {
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "ws": "^8.23.4"
-  }
+  },
+  "scripts": {
+    "start": "node bridge.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "private": true
 }
