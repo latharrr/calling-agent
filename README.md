@@ -89,7 +89,7 @@ do-not-call list.
 
 ## What has not been proven
 
-- **No real phone call has been made.** The phone path is tested against local stand-ins for
+- **This version has not carried a real phone call.** The phone path is tested against local stand-ins for
   Plivo, Sarvam and Claude. The signature check was compared with Plivo's own library.
 - This version has not run against the live Sarvam and Claude services. The earlier version
   started answering 0.99 to 1.5 seconds after the caller stopped speaking in the browser.

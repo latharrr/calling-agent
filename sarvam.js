@@ -5,11 +5,11 @@ const auth = () => ['api-subscription-key.' + cfg.SARVAM_KEY];
 const RETRY_MS = [300, 1000, 2500, 5000];
 
 // Speech in. Reconnects by itself and keeps up to two seconds of audio while it does.
-function listen({ encoding, sampleRate, onEvent, onLost, log }) {
+function listen({ encoding, sampleRate, silenceMs, onEvent, onLost, log }) {
   const query = new URLSearchParams({
     language_code: 'hi-IN', model: 'saaras:v4', mode: 'codemix', stream_type: 'fast', endpointing: 'vad',
     encoding, sample_rate: String(sampleRate),
-    silence_duration_ms: String(cfg.SILENCE_MS), threshold: String(cfg.VAD_THRESHOLD),
+    silence_duration_ms: String(silenceMs), threshold: String(cfg.VAD_THRESHOLD),
     keyterms: JSON.stringify(cfg.STT_KEYTERMS)
   });
   const maxWaiting = sampleRate * (encoding === 'linear16' ? 2 : 1) * 2;

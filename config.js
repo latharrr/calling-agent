@@ -36,6 +36,7 @@ module.exports = {
   TTS_SPEAKER: env.TTS_SPEAKER || 'simran_enhi_customer',
   TTS_MINBUF: num('TTS_MINBUF', 30),
   SILENCE_MS: num('SILENCE_MS', 300),
+  SILENCE_MS_PHONE: num('SILENCE_MS_PHONE', 500),
   VAD_THRESHOLD: num('VAD_THRESHOLD', 0.25),
   STT_KEYTERMS: (env.STT_KEYTERMS || 'GradGlobe,IELTS,TOEFL,PTE,GRE,GMAT,intake,scholarship').split(',').map(s => s.trim()).filter(Boolean).slice(0, 50),
 
@@ -49,10 +50,12 @@ module.exports = {
   MAX_LIVE: num('MAX_LIVE', 25),
   PER_IP: num('PER_IP', 3),
   DAILY_MINUTES: num('DAILY_MINUTES', 600),
-  IDLE_MS: num('IDLE_MS', 8000),
+  IDLE_MS: num('IDLE_MS', 12000),
+  PROMPT_GAP_MS: num('PROMPT_GAP_MS', 25000),
 
   OPENING: env.OPENING || "Hi, this is Aisha, Grad Globe's AI assistant for studying abroad. We keep a written record of this call. What would you like to study?",
-  REPROMPT: env.REPROMPT || 'Hello, are you still there? Aap line par hain?',
+  REPROMPT: env.REPROMPT || 'Yes, I am here. Go ahead, what are you thinking?',
+  REPROMPT_HINGLISH: env.REPROMPT_HINGLISH || 'Haan, main yahin hoon. Aap bataiye, kya soch rahe hain?',
 
   HUMAN_NUMBER: (env.HUMAN_NUMBER || '').replace(/\D/g, ''),
   WEBHOOK_URL: env.WEBHOOK_URL || '',

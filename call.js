@@ -20,6 +20,7 @@ const CANNED = {
 };
 const QUIET_MS = 1500;        // this long without new audio after the last words means the voice is done
 const NO_VOICE_MS = 5000;     // this long without any audio means the voice failed
+const STT_QUIET_MS = 10000;   // audio arriving for this long with no word from the recogniser gets logged
 const CHARS_PER_SECOND = 15;  // rough speaking rate, used to work out how much of a reply was heard
 
 const words = t => t.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]+/gu, ' ').split(/\s+/).filter(Boolean);
@@ -43,14 +44,18 @@ function cutSpeech(pending, first) {
 }
 const forVoice = t => t.replace(/[*_#`~]+/g, '');
 
+const HINGLISH = /[\u0900-\u097F]|\b(hai|nahi|haan|kya|kaise|mujhe|aap)\b/i;
+
 function startCall({ id, line, isPhone, phone, direction, known, stt, onClose }) {
   const startedAt = Date.now();
+  const silenceMs = isPhone ? cfg.SILENCE_MS_PHONE : cfg.SILENCE_MS;
   const log = (...a) => console.log('[' + id.slice(0, 8) + ']', ...a);
   const facts = { id, isPhone, phone, lead: null, callback: null };
   const toolDefs = tools.forCall(isPhone);
   const transcript = [], latencies = [], queued = [];
   const usage = { input: 0, cached: 0, output: 0 };
-  let interruptions = 0, closed = false, ending = false, failures = 0, prompts = 0;
+  let interruptions = 0, closed = false, ending = false, failures = 0, prompts = 0, lastPromptAt = 0, lastText = '';
+  let framesIn = 0, lastSttAt = Date.now(), sttLoggedAt = 0;
   let turn = null, turnCount = 0, playEnd = 0, lastActive = Date.now();
   let speaking = false, speechStartAt = 0, speechEndAt = 0, lastPartialAt = 0;
 
@@ -63,7 +68,7 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
 
   const voice = sarvam.speaker({ log, onAudio: b64 => { if (turn && !closed) hear(turn, b64); } });
   const ears = sarvam.listen({
-    encoding: stt.encoding, sampleRate: stt.sampleRate, log, onEvent,
+    encoding: stt.encoding, sampleRate: stt.sampleRate, silenceMs, log, onEvent,
     onLost() { sayAndEnd(CANNED.trouble, 'technical_problem'); }
   });
 
@@ -98,7 +103,7 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
   }
   function play(t, b64) {
     if (!t.bytes && t.heardAt) {
-      const ms = Date.now() - t.heardAt + cfg.SILENCE_MS;
+      const ms = Date.now() - t.heardAt + silenceMs;
       latencies.push(ms);
       line.tell({ type: 'timings', turn: t.id, perceived_ms: ms });
     }
@@ -257,6 +262,7 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
   // ---------- listening ----------
   function onEvent(ev) {
     if (closed) return;
+    lastSttAt = Date.now();
     if (ev.event === 'vad.speech_start') { speaking = true; speechStartAt = Date.now(); }
     else if (ev.event === 'vad.speech_end') { speaking = false; speechEndAt = Date.now(); }
     else if (ev.event === 'transcript.partial' && ev.text) {
@@ -274,7 +280,7 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
       const stillTalking = !turn.flushed || playEnd - Date.now() > 1500;
       if (isNod(text) && stillTalking) return;
     }
-    lastActive = Date.now(); prompts = 0;
+    lastActive = Date.now(); prompts = 0; lastText = text;
     line.tell({ type: 'heard', text });
     transcript.push({ who: 'caller', text });
     if (turn && !turn.interruptible) { queued.push(text); return; }
@@ -285,9 +291,17 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
 
   // ---------- life of the call ----------
   const watchdog = setInterval(() => {
+    const now = Date.now();
+    // A silent caller looks the same as a stuck recogniser from here, so the log says both.
+    if (!closed && framesIn && now - lastSttAt > STT_QUIET_MS && now - sttLoggedAt > 15000) {
+      sttLoggedAt = now;
+      log('STT QUIET', Math.round((now - lastSttAt) / 1000) + 's without an event while', framesIn, 'audio frames arrived: silent caller or stuck recogniser');
+    }
     if (closed || ending || turn || callerTalking()) return;
     if (Date.now() - Math.max(lastActive, speechEndAt, lastPartialAt) < cfg.IDLE_MS) return;
-    if (prompts++ >= 2) sayAndEnd(CANNED.idle, 'no_response'); else say(cfg.REPROMPT);
+    if (now - lastPromptAt < cfg.PROMPT_GAP_MS) return;
+    lastPromptAt = now;
+    if (prompts++ >= 2) sayAndEnd(CANNED.idle, 'no_response'); else say(HINGLISH.test(lastText) ? cfg.REPROMPT_HINGLISH : cfg.REPROMPT);
   }, Math.min(1000, cfg.IDLE_MS / 4));
   const limit = setTimeout(() => sayAndEnd(CANNED.time, 'time_limit'), cfg.SESSION_MS);
 
@@ -315,7 +329,7 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
 
   return {
     id,
-    audio: buf => ears.audio(buf),
+    audio(buf) { framesIn++; ears.audio(buf); },
     marked: n => { if (turn && turn.id === n && turn.flushed) done(turn); },
     hangUp
   };

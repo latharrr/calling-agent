@@ -78,11 +78,32 @@ describe('conversation', { concurrency: 4 }, () => {
     assert.ok(!w.tts.flatMap(s => s.said).join('').includes('Still there?'));
   });
   test('a silent line is prompted twice, then ended', async t => {
-    const w = await world(t, { env: { IDLE_MS: '400', REPROMPT: 'Still there?' } });
+    const w = await world(t, { env: { IDLE_MS: '400', PROMPT_GAP_MS: '400', REPROMPT: 'Still there?' } });
     const c = await w.phone();
     await until(() => c.closed, 'the call to end', 20000);
     assert.equal(w.tts.flatMap(s => s.said).join('').split('Still there?').length - 1, 2);
     assert.equal(w.events('call')[0].outcome, 'no_response');
+  });
+  test('the silence prompt matches the caller\'s language and keeps its distance', async t => {
+    const w = await world(t, { env: { IDLE_MS: '400', PROMPT_GAP_MS: '60000', REPROMPT: 'Still there?', REPROMPT_HINGLISH: 'Aap wahan hain?' } });
+    const c = await w.phone(); await openingDone(w, c);
+    w.caller('mujhe Germany jana hai');
+    const spoken = () => w.tts.flatMap(s => s.said).join('');
+    await until(() => spoken().includes('Aap wahan hain?'), 'the prompt');
+    await sleep(3000);
+    assert.equal(spoken().split('Aap wahan hain?').length, 2, 'a second prompt came too soon'); assert.ok(!spoken().includes('Still there?'));
+  });
+  test('the phone waits longer than the browser for the end of a turn', async t => {
+    const w = await world(t);
+    await w.phone(); await w.browser(); await until(() => w.stt.length === 2, 'both calls');
+    assert.deepEqual(w.stt.map(s => s.query.get('silence_duration_ms')), ['500', '300']);
+  });
+  test('a recogniser that goes quiet while audio arrives is logged', async t => {
+    const w = await world(t, { env: { IDLE_MS: '60000' } });
+    const c = await w.phone(); await openingDone(w, c);
+    const feed = setInterval(() => c.ws.send(JSON.stringify({ event: 'media', media: { payload: Buffer.alloc(160).toString('base64') } })), 200);
+    t.after(() => clearInterval(feed));
+    await until(() => /STT QUIET/.test(w.log), 'the warning', 14000);
   });
   test('a model that fails or hangs gets a spoken apology, and the call goes on', async t => {
     const w = await world(t, { env: { LLM_TIMEOUT_MS: '500' }, claude: (b, n) => n === 1 ? { status: 400 } : n === 2 ? { wait: 60000 } : { text: 'Back again.' } });
