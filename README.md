@@ -96,6 +96,11 @@ Live and measured:
 - Streaming settings in use: STT `saaras:v4` with codemix and VAD, 300 ms silence before the
   turn is finalised, model replies capped at 140 tokens and streamed, TTS `bulbul:v4-flash`
   with mu-law 8 kHz output so the phone path needs no transcoding.
+- Both paths stream the reply into the voice while the model is still writing it, so the
+  caller hears the first phrase instead of waiting for the whole answer. On the phone path
+  that put speech end to first audio at **1.07-1.20 s** alone and 1.15-1.48 s with two calls
+  running at once, of which 110-240 ms is the STT final, 600-900 ms the model's first token
+  and 200-250 ms the first TTS chunk.
 
 Not proven, and worth knowing before relying on it:
 
@@ -108,8 +113,9 @@ Not proven, and worth knowing before relying on it:
 - There is no outbound dialler. The phone path answers calls; nothing places them.
 - There is no per-caller rate limit by design; the only ceilings are 25 concurrent calls and
   30 minutes per call. A stuck caller can hold a line for the full 30 minutes.
-- Latency on the phone path is assumed to match the browser path, since the same code runs
-  after the first frame. It has not been measured on a real carrier call.
+- Phone-path latency has been measured only against the Plivo-protocol simulator, not on a
+  real carrier call. The pipeline after the first media frame is the same code as the browser
+  path, so the expectation is that it matches, but that is an expectation.
 - The Fish Audio agent this was ported from cannot be used as the voice here: those API keys
   are agent-scoped and the text-to-speech endpoint answers 403.
 

@@ -107,7 +107,7 @@ function ttsOpen(onChunk) {
     ws.send(JSON.stringify({ type: 'config', data: {
       language_code: 'hi-IN', speaker: process.env.TTS_SPEAKER || 'priya',
       output_audio_codec: 'mulaw', speech_sample_rate: 8000, pace: 1.0,
-      min_buffer_size: 30, max_chunk_length: 100
+      min_buffer_size: Number(process.env.TTS_MINBUF || 30), max_chunk_length: 100
     } }));
     ready = true;
     queue.forEach(sendText);
@@ -157,7 +157,10 @@ const server = http.createServer((req, res) => {
   if ((req.method === 'GET' || req.method === 'POST') && p === '/plivo/answer') {
     let body = '';
     req.on('data', c => { body += c; if (body.length > 4000) body = body.slice(0, 4000); });
-    req.on('end', () => {});
+    req.on('end', () => {
+      const q = new URLSearchParams(body || '');
+      console.log('[plivo] answer body', JSON.stringify({ CallUUID: q.get('CallUUID'), From: q.get('From'), To: q.get('To'), CallStatus: q.get('CallStatus'), Direction: q.get('Direction'), Event: q.get('Event') }));
+    });
     console.log('[plivo] answer hit', req.method, 'from', clientIp(req));
     res.writeHead(200, { 'Content-Type': 'application/xml', 'Content-Length': Buffer.byteLength(PLIVO_STREAM_XML) });
     res.end(PLIVO_STREAM_XML);
@@ -366,7 +369,7 @@ setInterval(() => {
 function handlePlivo(sock, req) {
   let streamId = null, sar = null, closed = false, busy = false, history = [], lastReply = '';
   const queued = [];
-  let lastAudioAt = Date.now(), lastPromptAt = 0, audioChunks = 0;
+  let lastAudioAt = Date.now(), lastPromptAt = 0, audioChunks = 0, speechEndedAt = 0;
   const logp = (...a) => console.log('[plivo]', ...a);
   const watchdog = setInterval(() => {
     if (closed) return;
@@ -376,45 +379,60 @@ function handlePlivo(sock, req) {
       speak('Sorry, are you still there?').then(() => logp('prompt done'));
     }
   }, 4000);
-  let callTts = null, sentThisTurn = 0, quietTimer = null, silenceTimer = null, turnDone = null;
-  const speak = text => new Promise(resolve => {
-    const startTurn = () => {
-      sentThisTurn = 0;
-      let done = false;
-      turnDone = why => {
-        if (done) return;
-        done = true;
-        if (quietTimer) { clearTimeout(quietTimer); quietTimer = null; }
-        if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
-        if (why) logp(why);
-        resolve();
-      };
-      callTts.say(text);
-      callTts.flush();
-      silenceTimer = setTimeout(() => turnDone('TURN SILENT: voice produced no audio in 6s'), 6000);
-    };
+  let callTts = null, sentThisTurn = 0, quietTimer = null, silenceTimer = null, turnDone = null, turnHeardAt = 0;
+  function ensureVoice() {
     if (!callTts || callTts.isDead()) {
       callTts = ttsOpen(b64 => {
         audioChunks++; sentThisTurn++;
         lastAudioAt = Date.now();
-        if (sentThisTurn === 1) logp('first playAudio');
+        if (sentThisTurn === 1) logp('first playAudio +' + (turnHeardAt ? Date.now() - turnHeardAt : 0) + 'ms');
         try { sock.send(JSON.stringify({ event: 'playAudio', media: { contentType: 'audio/x-mulaw', sampleRate: 8000, payload: b64 } })); } catch (e) {}
         if (quietTimer) clearTimeout(quietTimer);
         quietTimer = setTimeout(() => { if (turnDone) turnDone(null); }, 700);
       });
-      setTimeout(startTurn, 350);
-    } else {
-      startTurn();
     }
-  });
+    return callTts;
+  }
+  function voiceTurn() {
+    const v = ensureVoice();
+    sentThisTurn = 0;
+    let done = false, release;
+    const p = new Promise(r => { release = r; });
+    turnDone = why => {
+      if (done) return;
+      done = true;
+      if (quietTimer) { clearTimeout(quietTimer); quietTimer = null; }
+      if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
+      if (why) logp(why);
+      release();
+    };
+    silenceTimer = setTimeout(() => turnDone('TURN SILENT: voice produced no audio in 6s'), 6000);
+    return { say: t => v.say(t), end: () => { v.flush(); return p; }, done: p };
+  }
+  const speak = text => { const t = voiceTurn(); t.say(text); return t.end(); };
 
   async function handleCallerText(text) {
     if (busy) { queued.push(text); return; }
     busy = true;
+    turnHeardAt = speechEndedAt || Date.now();
     history.push({ role: 'user', content: text });
+    const voice = voiceTurn();
+    let pending = '', spoken = '';
     try {
       const reply = await Promise.race([
-        llmStream(history.slice(-12), () => {}),
+        llmStream(history.slice(-12), delta => {
+          pending += delta;
+          const firstChunk = spoken.length === 0;
+          while (pending.length >= (firstChunk ? 18 : 40)) {
+            let cut = pending.lastIndexOf(' ', firstChunk ? 32 : 70);
+            if (cut < (firstChunk ? 10 : 25)) cut = pending.indexOf(' ', firstChunk ? 18 : 40);
+            if (cut < 0) break;
+            const take = pending.slice(0, cut + 1);
+            pending = pending.slice(cut + 1);
+            spoken += take;
+            voice.say(take);
+          }
+        }),
         new Promise(r => setTimeout(() => r({ text: '', ms: 8000, timedOut: true }), 8000))
       ]);
       if (reply.timedOut) logp('TURN SILENT: model did not answer in 8s');
@@ -422,11 +440,10 @@ function handlePlivo(sock, req) {
         logp('reply', JSON.stringify(reply.text.slice(0, 80)));
         history.push({ role: 'assistant', content: reply.text });
         lastReply = reply.text;
-        await speak(reply.text);
-      } else {
-        logp('TURN SILENT: empty reply');
       }
-    } catch (e) { logp('turn failed', e.message); }
+      if (pending.trim()) { voice.say(pending); spoken += pending; }
+      await voice.end();
+    } catch (e) { logp('turn failed', e.message); await voice.end(); }
     busy = false;
     if (queued.length && !closed) { const nxt = queued.shift(); handleCallerText(nxt); }
   }
@@ -446,10 +463,11 @@ function handlePlivo(sock, req) {
       sarAttempts++;
       sar = sarvamSocket(async ev => {
         if (closed) return;
-        if (ev.event === 'vad.speech_start') { try { sock.send(JSON.stringify({ event: 'clearAudio', streamId })); } catch (e) {} }
+        if (ev.event === 'vad.speech_start') { try { sock.send(JSON.stringify({ event: 'clearAudio', streamId })); } catch (e) {} if (turnDone) turnDone(null); }
+        if (ev.event === 'vad.speech_end') { speechEndedAt = Date.now(); }
         if (ev.event === 'transcript.final' && ev.text && ev.text.trim()) {
           const text = ev.text.trim();
-          logp('heard', JSON.stringify(text.slice(0, 100)));
+          logp('heard', JSON.stringify(text.slice(0, 100)), 'stt+' + (speechEndedAt ? Date.now() - speechEndedAt : 0) + 'ms');
           if (isEcho(text, lastReply)) { logp('echo dropped'); return; }
           if (busy) { queued.push(text); logp('queued while busy', queued.length); return; }
           handleCallerText(text);
