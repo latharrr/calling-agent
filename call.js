@@ -19,6 +19,23 @@ const CANNED = {
   bye: 'Thank you for your time. Goodbye.',
   transfer: 'Connecting you to a counsellor now. Please stay on the line.'
 };
+// The caller's language holds for the whole call, including the lines the code says for her.
+const CANNED_HI = {
+  retry: 'Maaf kijiye, theek se samajh nahi aaya. Phir se bata dijiye?',
+  refused: 'Ye main nahi bata sakti, lekin counsellor aapko exactly bata denge. Study abroad ke baare mein kuch aur poochhna hai?',
+  trouble: 'Maaf kijiye, line par technical dikkat hai. Counsellor aapko call karenge. Dhanyavaad.',
+  idle: 'Aapki awaaz nahi aa rahi, isliye main call yahin khatam karti hoon. Dhanyavaad.',
+  time: 'Maaf kijiye, is call ka time poora ho gaya. Dhanyavaad.',
+  bye: 'Aapke time ke liye shukriya. Namaste.',
+  transfer: 'Main aapko counsellor se jod rahi hoon. Line par baniye.'
+};
+// What the caller has already told us, so a question is never asked twice in one call.
+const FIELD_HINTS = [
+  ['the English test', /ielts|pte|toefl|english test|आईईएलटीएस|आईआईएलटीएस|पीटीई|टोफल|टोफेल|अंग्रेजी टेस्ट/i],
+  ['the course', /course|subject|bachelor|master|mba|b\.?tech|msc|बैचलर|मास्टर|कोर्स|विषय/i],
+  ['the country', /canada|uk\b|usa|america|australia|germany|ireland|new zealand|singapore|europe|japan|कनाडा|ब्रिटेन|अमेरिका|ऑस्ट्रेलिया|जर्मनी/i],
+  ['when they want to start', /intake|semester|september|january|february|july|august|october|सितंबर|जनवरी|इंटेक/i]
+];
 const QUIET_MS = 700;         // this long without new audio after the last words means the voice is done
 const NO_VOICE_MS = 5000;     // this long without any audio means the voice failed
 const STT_QUIET_MS = 10000;   // audio arriving for this long with no word from the recogniser gets logged
@@ -80,6 +97,9 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
   let framesIn = 0, lastSttAt = Date.now(), sttLoggedAt = 0;
   let turn = null, turnCount = 0, playEnd = 0, lastActive = Date.now();
   let speaking = false, speechStartAt = 0, speechEndAt = 0, lastPartialAt = 0, backchannelled = false;
+  let callerLang = null;                 // 'hinglish' or 'english', fixed by the first real turn
+  const answered = new Set();            // what the caller has already told us in this call
+  const canned = key => (callerLang === 'hinglish' && CANNED_HI[key] ? CANNED_HI[key] : CANNED[key]);
 
   // The date and what we know sit in the first message, so the long prompt stays the same and stays cached.
   const history = [{ role: 'user', content: '(The call has just connected. It is ' + store.india().replace('T', ' ') + ' in India, ' +
@@ -100,7 +120,7 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
   }
   const ears = sarvam.listen({
     encoding: stt.encoding, sampleRate: stt.sampleRate, silenceMs, log, onEvent,
-    onLost() { sayAndEnd(CANNED.trouble, 'technical_problem'); }
+    onLost() { sayAndEnd(canned('trouble'), 'technical_problem'); }
   });
 
   // ---------- speaking ----------
@@ -197,7 +217,7 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
     transcript.push({ who: 'agent', text: t.text.trim() });
     if (t.then) return hangUp(t.then.end, t.then.transfer);
     if (isFarewell(t.text)) { log('turn', t.id, 'closing turn spoken, ending the call'); return hangUp('agent_goodbye'); }
-    if (failures >= 3) return sayAndEnd(CANNED.trouble, 'technical_problem');
+    if (failures >= 3) return sayAndEnd(canned('trouble'), 'technical_problem');
     if (queued.length) { queued.splice(0).forEach(x => history.push({ role: 'user', content: x })); respond(false); }
   }
 
@@ -279,7 +299,7 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
         usage.output += msg.usage.output_tokens;
         if (t !== turn || closed) return;
 
-        if (msg.stop_reason === 'refusal') { t.text = t.text.slice(0, t.before) + CANNED.refused; t.pending = CANNED.refused; history.push(t.reply = { role: 'assistant', content: CANNED.refused }); break; }
+        if (msg.stop_reason === 'refusal') { t.text = t.text.slice(0, t.before) + canned('refused'); t.pending = canned('refused'); history.push(t.reply = { role: 'assistant', content: canned('refused') }); break; }
         const calls = msg.stop_reason === 'tool_use' ? msg.content.filter(b => b.type === 'tool_use') : [];
         // Only the documented fields: the SDK can add its own, and the API rejects fields it doesn't know.
         const content = msg.content.filter(b => b.type === 'text' && b.text.trim() || calls.includes(b))
@@ -306,7 +326,7 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
       if (!t.reply && partial) history.push(t.reply = { role: 'assistant', content: partial });
     }
     if (!t.text.trim()) {
-      t.text = t.pending = t.then ? (t.then.transfer ? CANNED.transfer : CANNED.bye) : CANNED.retry;
+      t.text = t.pending = t.then ? (t.then.transfer ? canned('transfer') : canned('bye')) : canned('retry');
       if (!t.then) history.push(t.reply = { role: 'assistant', content: t.text });
     }
     log('turn', t.id, 'reply chars=' + t.text.trim().length + ' sentences=' + (t.text.match(/[.!?]/g) || []).length);
@@ -336,6 +356,8 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
       if (isNod(text) && stillTalking) return;
     }
     lastActive = Date.now(); prompts = 0; lastText = text;
+    if (!callerLang) { callerLang = HINGLISH.test(text) ? 'hinglish' : 'english'; log('caller language:', callerLang); }
+    for (const [label, re] of FIELD_HINTS) if (re.test(text) && !answered.has(label)) { answered.add(label); log('answered:', label); }
     if (!callbackAsked && WANTS_CALLBACK.test(text)) { callbackAsked = true; log('caller asked for a callback'); }
     // No transcript text in the log: that a turn happened, its size and its timing only.
     log('heard words=' + words(text).length + ' chars=' + text.length, 'stt+' + (speechEndAt ? Date.now() - speechEndAt : 0) + 'ms');
@@ -345,9 +367,11 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
     if (turn) interrupt();   // also covers someone who carries on after a short pause: one answer, to all of it
     // A callback the caller asked for is a promise: say so in the conversation so she books it
     // before the call can end.
-    history.push({ role: 'user', content: text + (callbackAsked && !facts.callback
-      ? '\n\n(Note to self: the caller has asked to be called back. Agree the day and time and call book_callback in this reply, before the call ends.)'
-      : '') });
+    const notes = [];
+    if (callbackAsked && !facts.callback) notes.push('the caller has asked to be called back; agree a day and time and call book_callback in this reply, before the call ends');
+    if (answered.size) notes.push('already answered in this call, never ask about it again: ' + [...answered].join(', '));
+    if (callerLang === 'hinglish') notes.push('the caller speaks Hinglish; every reply from now on is in Hinglish, even after a tool call or a silence');
+    history.push({ role: 'user', content: text + (notes.length ? '\n\n(Note to self: ' + notes.join('. ') + '.)' : '') });
     respond();
   }
 
@@ -375,14 +399,14 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
     if (Date.now() - Math.max(lastActive, speechEndAt, lastPartialAt) < cfg.IDLE_MS) return;
     if (now - lastPromptAt < cfg.PROMPT_GAP_MS) return;
     lastPromptAt = now;
-    if (prompts++ >= 2) return sayAndEnd(CANNED.idle, 'no_response');
+    if (prompts++ >= 2) return sayAndEnd(canned('idle'), 'no_response');
     // Ask the last question again: a silent caller often did not catch it.
     const prompt = HINGLISH.test(lastText) ? cfg.REPROMPT_HINGLISH : cfg.REPROMPT;
     const last = transcript.filter(x => x.who === 'agent').pop();
     const question = ((last && last.text.match(/[^.!?।]+\?/g)) || []).pop();
     say(question && !prompt.includes(question.trim()) ? prompt + ' ' + question.trim() : prompt);
   }, Math.min(1000, cfg.IDLE_MS / 4));
-  const limit = setTimeout(() => sayAndEnd(CANNED.time, 'time_limit'), cfg.SESSION_MS);
+  const limit = setTimeout(() => sayAndEnd(canned('time'), 'time_limit'), cfg.SESSION_MS);
 
   function hangUp(outcome, transfer) {
     if (closed) return;
