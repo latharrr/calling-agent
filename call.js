@@ -35,7 +35,8 @@ function isFarewell(text) {
   return FAREWELL.test(last) && last.split(/\s+/).length <= 12;
 }
 // The recogniser writes Hindi words in Devanagari and English ones in Latin, often in one sentence.
-const WANTS_CALLBACK = /call ?back|call (me|us) (back|later|tomorrow)|baat karwa|(call|phone|कॉल|फ\u093C?ोन) ?(kar|कर|बैक)/i;
+// A callback asked for in English, Hinglish or Hindi must not be lost because the wording was new.
+const WANTS_CALLBACK = /call ?back|callback|call (me|us) (back|later|tomorrow)|call kar (dena|l dena|lena|l lena)|call kar dena hai|call karna|call karwa|phone karna|phone kar dena|baat karwa|baat karvana|(call|phone|कॉल|कोल|फ\u093C?ोन) ?(kar|कर|बैक|कर देना|कर लेना|करवा)/i;
 
 const words = t => t.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]+/gu, ' ').split(/\s+/).filter(Boolean);
 const NODS = new Set(('hello hi hey hmm hm mm mhm uh um ah oh okay ok yeah yes yep right sure haan han haa ji achha accha acha theek thik hai ' +
@@ -339,7 +340,11 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
     transcript.push({ who: 'caller', text });
     if (turn && !turn.interruptible) { queued.push(text); return; }
     if (turn) interrupt();   // also covers someone who carries on after a short pause: one answer, to all of it
-    history.push({ role: 'user', content: text });
+    // A callback the caller asked for is a promise: say so in the conversation so she books it
+    // before the call can end.
+    history.push({ role: 'user', content: text + (callbackAsked && !facts.callback
+      ? '\n\n(Note to self: the caller has asked to be called back. Agree the day and time and call book_callback in this reply, before the call ends.)'
+      : '') });
     respond();
   }
 
@@ -392,6 +397,11 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
       latencies: sorted, usage
     };
     store.record('call', call);
+    // A request is not a booking. Named honestly so a counsellor follows it up instead of silence.
+    if (callbackAsked && !facts.callback) {
+      store.record('callback_requested_unbooked', { call: id, phone: phone || null });
+      log('callback requested but never booked: recorded for follow-up');
+    }
     store.saveCall(id, Object.assign({}, call, { lead: facts.lead, callback: facts.callback, transcript }));
     log('ended', outcome, call.seconds + 's');
     line.end(outcome, Boolean(transfer));
