@@ -17,6 +17,8 @@ function num(name, fallback) {
   return v;
 }
 
+const warm = env.FRIENDLY_TONE === '1';
+
 const hours = (env.CALL_HOURS || '10-19').match(/^(\d{1,2})-(\d{1,2})$/);
 if (!hours || +hours[1] >= +hours[2] || +hours[2] > 24) throw new Error('CALL_HOURS must look like 10-19');
 
@@ -37,8 +39,15 @@ module.exports = {
   LLM_TIMEOUT_MS: num('LLM_TIMEOUT_MS', 8000),
 
   TTS_MODEL: env.TTS_MODEL || 'bulbul:v4-flash',
-  TTS_SPEAKER: env.TTS_SPEAKER || 'simran_enhi_customer',
+  // The warm build uses the expressive persona; the strict build keeps the original voice.
+  TTS_SPEAKER: env.TTS_SPEAKER || (warm ? 'ishita_enhi_companion' : 'simran_enhi_customer'),
   TTS_MINBUF: num('TTS_MINBUF', 30),
+  // bulbul exposes no emotion parameter. These are the levers it does expose:
+  // temperature (expressiveness and variation), pitch, pace, loudness.
+  TTS_TEMPERATURE: num('TTS_TEMPERATURE', warm ? 0.85 : 0.6),
+  TTS_PITCH: num('TTS_PITCH', 0.0),
+  TTS_PACE: num('TTS_PACE', 1.0),
+  TTS_LOUDNESS: num('TTS_LOUDNESS', 1.0),
   SILENCE_MS: num('SILENCE_MS', 300),
   SILENCE_MS_PHONE: num('SILENCE_MS_PHONE', 500),
   VAD_THRESHOLD: num('VAD_THRESHOLD', 0.25),
@@ -53,6 +62,15 @@ module.exports = {
   STORE_TRANSCRIPTS: env.STORE_TRANSCRIPTS !== '0',
 
   // GradGlobe student database. Off until the client gives us an endpoint and answers consent.
+  // 1 uses prompt.friendly.txt (warmer, rephrased questions); 0 uses prompt.txt exactly as before.
+  FRIENDLY_TONE: warm,
+  // Short "hmm"/"haan" while the caller talks, and a filler clip while she thinks. Follows the
+  // warm switch unless BACKCHANNEL is set explicitly.
+  BACKCHANNEL: env.BACKCHANNEL ? env.BACKCHANNEL === '1' : warm,
+  FILLER_MS: num('FILLER_MS', 650),
+  BC_AFTER_MS: num('BC_AFTER_MS', 2200),
+  BC_GAP_MS: num('BC_GAP_MS', 320),
+
   CRM_ENABLED: env.CRM_ENABLED === '1',
   CRM_URL: env.CRM_URL || 'http://127.0.0.1:4001',
   CRM_KEY: env.CRM_KEY || '',

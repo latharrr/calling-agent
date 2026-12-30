@@ -8,6 +8,7 @@ const store = require('./store');
 const sarvam = require('./sarvam');
 const brain = require('./brain');
 const tools = require('./tools');
+const backchannel = require('./backchannel');
 
 const CANNED = {
   retry: 'Sorry, I missed that. Could you say it again?',
@@ -69,7 +70,7 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
   let interruptions = 0, closed = false, ending = false, failures = 0, prompts = 0, lastPromptAt = 0, lastText = '', callbackAsked = null;
   let framesIn = 0, lastSttAt = Date.now(), sttLoggedAt = 0;
   let turn = null, turnCount = 0, playEnd = 0, lastActive = Date.now();
-  let speaking = false, speechStartAt = 0, speechEndAt = 0, lastPartialAt = 0;
+  let speaking = false, speechStartAt = 0, speechEndAt = 0, lastPartialAt = 0, backchannelled = false;
 
   // The date and what we know sit in the first message, so the long prompt stays the same and stays cached.
   const history = [{ role: 'user', content: '(The call has just connected. It is ' + store.india().replace('T', ' ') + ' in India, ' +
@@ -102,6 +103,16 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
   }
   const playedMs = t => Math.max(0, t.bytes / 8 - Math.max(0, playEnd - Date.now()));
   const audible = () => Boolean(turn && turn.bytes);
+  // Cached clips are played outside the turn bookkeeping: they must never count as the reply,
+  // so the latency and interruption maths stay about her words only.
+  function playClip(what) {
+    const clip = cfg.BACKCHANNEL ? backchannel.pick() : null;
+    if (!clip) return false;
+    playEnd = Math.max(playEnd, Date.now()) + clip.length / 8;
+    line.audio(clip.toString('base64'), 0);
+    log(what, 'clip', Math.round(clip.length / 8) + 'ms');
+    return true;
+  }
   const callerTalking = () => speaking && Date.now() - Math.max(speechStartAt, lastPartialAt) < 600;
 
   function hear(t, b64) {
@@ -227,6 +238,13 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
   async function respond(timed = true) {
     const t = newTurn(true);
     if (!timed) t.heardAt = 0;
+    // A short "achha" while the model thinks. It fills the gap instead of adding to it.
+    if (cfg.BACKCHANNEL && !ending) {
+      t.timers.filler = setTimeout(() => {
+        if (t !== turn || t.bytes || t.held.length || closed || ending || callerTalking()) return;
+        playClip('filler');
+      }, cfg.FILLER_MS);
+    }
     try {
       for (let round = 0; round < 4 && !(t.then && !t.then.sayMore); round++) {
         t.before = t.text.length; t.reply = null;
@@ -293,7 +311,7 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
   function onEvent(ev) {
     if (closed) return;
     lastSttAt = Date.now();
-    if (ev.event === 'vad.speech_start') { speaking = true; speechStartAt = Date.now(); }
+    if (ev.event === 'vad.speech_start') { speaking = true; speechStartAt = Date.now(); backchannelled = false; }
     else if (ev.event === 'vad.speech_end') { speaking = false; speechEndAt = Date.now(); }
     else if (ev.event === 'transcript.partial' && ev.text) {
       lastPartialAt = Date.now();
@@ -322,6 +340,18 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
     respond();
   }
 
+  // ---------- backchannel ----------
+  // Only inside a pause of a caller who has been talking a while, never over her own voice,
+  // and only once per caller turn.
+  const backchannelTimer = cfg.BACKCHANNEL ? setInterval(() => {
+    if (closed || ending || !speaking || audible() || backchannelled) return;
+    const now = Date.now();
+    if (now - speechStartAt < cfg.BC_AFTER_MS) return;
+    if (now - Math.max(speechStartAt, lastPartialAt) < cfg.BC_GAP_MS) return;
+    backchannelled = true;
+    playClip('backchannel');
+  }, 200) : null;
+
   // ---------- life of the call ----------
   const watchdog = setInterval(() => {
     const now = Date.now();
@@ -341,7 +371,7 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
   function hangUp(outcome, transfer) {
     if (closed) return;
     closed = true;
-    clearInterval(watchdog); clearTimeout(limit);
+    clearInterval(watchdog); clearTimeout(limit); if (backchannelTimer) clearInterval(backchannelTimer);
     if (turn) { const t = turn; transcript.push({ who: 'agent', text: t.text.trim() }); drop(t); }
     ears.close(); voice.close(); try { spare.close(); } catch (e) {}
     const sorted = latencies.slice().sort((a, b) => a - b);

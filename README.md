@@ -144,3 +144,22 @@ provider. Neither is switched on today.
 
 The prompt (`prompt.txt`) is client content and is not in this repository. What changed in it
 tonight is recorded in `docs/knowledge-base-changes.md`.
+
+### The warm build, and the one switch that reverts it
+
+`FRIENDLY_TONE=1` in `.env` turns on the whole warm build, and `FRIENDLY_TONE=0` puts back the
+strict build that ran before it. `warm.sh on` and `warm.sh off` do the edit and the restart:
+
+- the prompt: `prompt.friendly.txt` instead of `prompt.strict.txt` (warmer framing, several ways
+  to ask each of the four questions, a reaction before each question)
+- the voice: `ishita_enhi_companion` at temperature 0.85 instead of `simran_enhi_customer` at 0.6
+  (bulbul has no emotion parameter; temperature, pitch, pace and loudness are the levers it does
+  expose, and the persona name carries the style)
+- backchannels: cached "haan", "achha" and "hmm" clips of about half a second, synthesised once at
+  startup and replayed from memory. One plays inside a pause of a caller who has been talking for
+  more than 2.2 seconds, never over her own voice, at most once per caller turn. A filler clip
+  plays 650 ms into a reply that has no audio yet, so the thinking gap is filled rather than added to.
+
+Neither prompt is in this repository: both are client content. The strict prompt's copy on the
+server is `~/call-bridge/prompt.strict.txt`, and the pre-switch snapshot of the running build is
+in `~/snapshot-strict-20261230/` on the VPS.

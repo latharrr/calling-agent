@@ -11,6 +11,7 @@ const plivo = require('./plivo');
 const crm = require('./crm');
 const brain = require('./brain');
 const { startCall } = require('./call');
+const backchannel = require('./backchannel');
 
 for (const k of ['SARVAM_KEY', 'ANTHROPIC_KEY']) if (!cfg[k]) { console.error('missing ' + k + ', see .env.example'); process.exit(1); }
 
@@ -271,7 +272,11 @@ function stop() {
 process.on('SIGTERM', stop);
 process.on('SIGINT', stop);
 
+backchannel.build(console.log);
+
 server.listen(cfg.PORT, '127.0.0.1', () => {
   console.log('gradglobe bridge on 127.0.0.1:' + server.address().port);
+  console.log('voice: ' + cfg.TTS_MODEL + ' / ' + cfg.TTS_SPEAKER + ' temperature ' + cfg.TTS_TEMPERATURE +
+    ' | backchannels ' + (cfg.BACKCHANNEL ? 'on' : 'off'));
   if (!cfg.PLIVO_AUTH_TOKEN) console.log('phone calls are off: PLIVO_AUTH_TOKEN is not set');
 });

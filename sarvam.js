@@ -60,7 +60,9 @@ function speaker({ onAudio, log }) {
     mine.onopen = () => {
       mine.send(JSON.stringify({ type: 'config', data: {
         language_code: 'hi-IN', speaker: cfg.TTS_SPEAKER, output_audio_codec: 'mulaw', speech_sample_rate: 8000,
-        pace: 1.0, min_buffer_size: cfg.TTS_MINBUF, max_chunk_length: 100
+        pace: cfg.TTS_PACE, pitch: cfg.TTS_PITCH, loudness: cfg.TTS_LOUDNESS,
+        temperature: cfg.TTS_TEMPERATURE,
+        min_buffer_size: cfg.TTS_MINBUF, max_chunk_length: 100
       } }));
       for (const m of queue) mine.send(m);
       queue = [];
