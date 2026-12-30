@@ -25,13 +25,13 @@ const STT_QUIET_MS = 10000;   // audio arriving for this long with no word from 
 const CHARS_PER_SECOND = 15;  // rough speaking rate, used to work out how much of a reply was heard
 // Only a real closing turn ends the call: the farewell has to end the last sentence, or open it as
 // "bye ...", and it must not be a question. "Shukriya" alone is a thank-you, not a goodbye.
-const FAREWELL = /^(good)?bye\b|\b(good)?bye$|\balvida$|\bdin achha ho$|\btime dene ke liye (aapka )?(bahut )?(shukriya|dhanyavaad)$|\bthank(s| you) for your time$|\bhave a (good|great|nice|lovely) (day|evening)$|^((okay|ok|alright),? )?take care$/i;
+const FAREWELL = /^(good)?bye\b|\b(good)?bye$|\balvida$|\bdin achha ho$|\btime dene ke liye (aapka )?(bahut )?(shukriya|dhanyavaad)$|\bthank(s| you) for your time$|\bhave a (good|great|nice|lovely) (day|evening)$|^((okay|ok|alright),? )?take care$|(^|\s)(बाय|अलविदा|दिन (अच्छा|शुभ) हो|समय देने के लिए (आपका )?(बहुत )?(शुक्रिया|धन्यवाद))$/i;
 function isFarewell(text) {
   const clean = String(text).trim();
   if (!clean || clean.includes('?')) return false;
-  const sentences = clean.split(/(?<=[.!])\s+/).map(x => x.trim()).filter(Boolean);
+  const sentences = clean.split(/(?<=[.!।])\s+/).map(x => x.trim()).filter(Boolean);
   if (!sentences.length) return false;
-  const last = sentences[sentences.length - 1].replace(/[.!\s]+$/, '');
+  const last = sentences[sentences.length - 1].replace(/[.!।\s]+$/, '');
   return FAREWELL.test(last) && last.split(/\s+/).length <= 12;
 }
 // The recogniser writes Hindi words in Devanagari and English ones in Latin, often in one sentence.
@@ -49,12 +49,16 @@ function isEcho(text, spoken) {
 }
 const startsLikeEcho = (text, spoken) => (' ' + words(spoken).join(' ') + ' ').includes(' ' + words(text).join(' ') + ' ');
 
-// Splits off what is ready to be spoken: early for the first words, in longer pieces after that.
+// Splits off what is ready to be spoken. A cut inside a sentence is audible, so it waits for the end
+// of one; the first words of a reply may also go at a comma, to start sooner.
+const MAX_PIECE = 120;
 function cutSpeech(pending, first) {
-  if (pending.length < (first ? 18 : 40)) return ['', pending];
-  let cut = pending.lastIndexOf(' ', first ? 32 : 70);
-  if (cut < (first ? 10 : 25)) cut = pending.indexOf(' ', first ? 18 : 40);
-  return cut < 0 ? ['', pending] : [pending.slice(0, cut + 1), pending.slice(cut + 1)];
+  for (const m of pending.matchAll(first ? /[.!?।,]\s+/g : /[.!?।]\s+/g)) {
+    const end = m.index + m[0].length;
+    if (end >= (first ? 12 : 30)) return [pending.slice(0, end), pending.slice(end)];
+  }
+  const cut = pending.length > MAX_PIECE ? pending.lastIndexOf(' ', MAX_PIECE) : -1;
+  return cut < 1 ? ['', pending] : [pending.slice(0, cut + 1), pending.slice(cut + 1)];
 }
 const forVoice = t => t.replace(/[*_#`~]+/g, '');
 
@@ -363,7 +367,12 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
     if (Date.now() - Math.max(lastActive, speechEndAt, lastPartialAt) < cfg.IDLE_MS) return;
     if (now - lastPromptAt < cfg.PROMPT_GAP_MS) return;
     lastPromptAt = now;
-    if (prompts++ >= 2) sayAndEnd(CANNED.idle, 'no_response'); else say(HINGLISH.test(lastText) ? cfg.REPROMPT_HINGLISH : cfg.REPROMPT);
+    if (prompts++ >= 2) return sayAndEnd(CANNED.idle, 'no_response');
+    // Ask the last question again: a silent caller often did not catch it.
+    const prompt = HINGLISH.test(lastText) ? cfg.REPROMPT_HINGLISH : cfg.REPROMPT;
+    const last = transcript.filter(x => x.who === 'agent').pop();
+    const question = ((last && last.text.match(/[^.!?।]+\?/g)) || []).pop();
+    say(question && !prompt.includes(question.trim()) ? prompt + ' ' + question.trim() : prompt);
   }, Math.min(1000, cfg.IDLE_MS / 4));
   const limit = setTimeout(() => sayAndEnd(CANNED.time, 'time_limit'), cfg.SESSION_MS);
 

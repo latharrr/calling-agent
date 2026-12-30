@@ -109,7 +109,9 @@ branch, and why:
 | `PER_IP` | `0`, and the check is skipped when it is 0 | the owner asked for no per-caller rate limit; the only ceilings are 25 concurrent calls and 1440 minutes a day, which cannot refuse a normal day |
 | `MAX_TOKENS` | `140`, plus `TOOL_HEADROOM` 180 for the request | a tool call needs room for its JSON; the rules in `brain.js` keep replies to one or two sentences, and everything the model writes is spoken |
 | `QUIET_MS` | `700` (was 1500) | the pause after the last audio that ends a spoken turn; 1500 made the next turn feel late |
-| `OPENING` | set in `.env` to the Grad Globe opening with "I keep a written note of this call" | the prompt tells the model it has already said this line, so the two must match; and the call is transcribed, not recorded |
+| `OPENING` | who she is, that she is an AI, then one question with examples. Set in `.env`, which wins over the default in `config.js` | the owner had the "written note" line removed: callers did not know what to say after it. Asked directly, she still says a written note may be kept |
+| speech pieces | text goes to the voice a sentence at a time, the first piece at a comma if there is one | Sarvam's guide: a cut inside a sentence breaks the intonation |
+| Hindi script | the rules ask for Hindi in Devanagari and English in Latin letters | Sarvam's guide: Hindi in Latin letters lowers the voice quality |
 | `STORE_LEADS`, `STORE_TRANSCRIPTS` | `0` | until the client answers the consent question, no lead, transcript or call summary is written here. Phone numbers still are (call, dial, callback and do-not-call records need them), and so is the time and reason of a booked callback. `WEBHOOK_URL`, if set, still gets the lead and summary |
 | `SILENCE_MS_PHONE` | `500` | the phone path gives the caller more room than the page (300); 350 was measured and gave nothing but more cut-offs |
 | `STREAM` content type | `audio/x-l16;rate=16000`, and the bridge follows whatever `mediaFormat` Plivo actually sends | Plivo honours wideband; the bridge stays correct if it falls back to mu-law |
@@ -154,7 +156,7 @@ strict build that ran before it. `warm.sh on` and `warm.sh off` do the edit and 
 - the voice: `ishita_enhi_companion` at temperature 0.85 instead of `simran_enhi_customer` at 0.6
   (bulbul has no emotion parameter; temperature, pitch, pace and loudness are the levers it does
   expose, and the persona name carries the style)
-- backchannels: cached "haan", "achha" and "hmm" clips of about half a second, synthesised once at
+- backchannels: cached "हाँ", "अच्छा" and "हम्म" clips of about half a second, synthesised once at
   startup and replayed from memory. One plays inside a pause of a caller who has been talking for
   more than 2.2 seconds, never over her own voice, at most once per caller turn. A filler clip
   plays 650 ms into a reply that has no audio yet, so the thinking gap is filled rather than added to.

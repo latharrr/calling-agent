@@ -2,7 +2,7 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { world, until, sleep, openingDone } = require('./fakes');
 
-const LONG = 'word '.repeat(60).trim();
+const LONG = 'word word word word word word word. '.repeat(8).trim();
 const says = m => typeof m.content === 'string' ? m.content : m.content.map(b => b.text || '').join('');
 const lastBody = w => w.requests[w.requests.length - 1].body;
 
@@ -167,5 +167,10 @@ describe('conversation', { concurrency: 4 }, () => {
     w.caller('that is all from my side');
     await until(() => w.events('call').length, 'the hangup');
     assert.equal(w.events('call')[0].outcome, 'agent_goodbye');
+  });
+  test('after a silence the last question is asked again', async t => {
+    const w = await world(t, { env: { IDLE_MS: '400', PROMPT_GAP_MS: '60000', REPROMPT: 'Take your time.', OPENING: 'Hi, I am an AI assistant. Which country would you like to study in?' } });
+    const c = await w.phone(); await openingDone(w, c);
+    await until(() => w.tts.flatMap(s => s.said).join('').includes('Take your time. Which country would you like to study in?'), 'the question again');
   });
 });

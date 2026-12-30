@@ -80,9 +80,10 @@ module.exports = {
   IDLE_MS: num('IDLE_MS', 12000),
   PROMPT_GAP_MS: num('PROMPT_GAP_MS', 25000),
 
-  OPENING: env.OPENING || "Hi, this is Aisha, Grad Globe's AI assistant for studying abroad. We keep a written record of this call. What would you like to study?",
-  REPROMPT: env.REPROMPT || 'Yes, I am here. Go ahead, what are you thinking?',
-  REPROMPT_HINGLISH: env.REPROMPT_HINGLISH || 'Haan, main yahin hoon. Aap bataiye, kya soch rahe hain?',
+  OPENING: env.OPENING || "Hi, this is Aisha, Grad Globe's AI assistant for studying abroad. Which country would you like to study in, like Canada, the UK or Germany?",
+  // Said after a silence, followed by the agent's last question again.
+  REPROMPT: env.REPROMPT || "I'm still here, take your time.",
+  REPROMPT_HINGLISH: env.REPROMPT_HINGLISH || 'मैं यहीं हूँ, आराम से बताइए।',
 
   HUMAN_NUMBER: (env.HUMAN_NUMBER || '').replace(/\D/g, ''),
   WEBHOOK_URL: env.WEBHOOK_URL || '',

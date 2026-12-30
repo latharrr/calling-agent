@@ -4,9 +4,10 @@
 repository; it lives on the server beside the bridge. These are the lines added to it, so the
 next person can see what the live agent was told and why.
 
-1. Opening wording. The prompt's copy of the opening line now matches what is actually said:
-   "...I keep a written note of this call for the team." The call is transcribed, not recorded,
-   and the agent must not claim otherwise.
+1. Opening wording. The "I keep a written note of this call" line was removed from the opening at
+   the owner's request. The prompt's own copy of the opening must be changed to match `OPENING`,
+   and any instruction to announce the note must go with it. The agent must never claim that
+   audio is recorded; if asked, it says a written note may be kept.
 
 2. One question, once. Each of the four qualifier questions is asked once in a call. If an answer
    is vague, the agent says back what it heard and moves on. It may never present a topic as if

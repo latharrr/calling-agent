@@ -2,7 +2,7 @@
 // replayed from memory, so a backchannel costs no API call and adds no latency inside a call.
 const cfg = require('./config');
 
-const WORDS = ['haan', 'achha', 'hmm'];
+const WORDS = ['हाँ', 'अच्छा', 'हम्म'];
 const BIAS = 0x84, CLIP = 32635;
 
 // 16-bit PCM to 8-bit mu-law, the format Plivo plays.
