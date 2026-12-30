@@ -70,8 +70,8 @@ async function afterCall({ call, transcript, lead, callback }) {
     } catch (e) { console.error('[' + call.call.slice(0, 8) + '] no summary:', e.message); }
   }
   if (call.callback_asked && !callback) {
-    store.record('callback_requested', { call: call.call, phone: (lead && lead.phone) || call.phone, words: call.callback_asked });
-    console.log('[' + call.call.slice(0, 8) + '] caller asked for a callback but none was booked:', JSON.stringify(call.callback_asked).slice(0, 120));
+    store.record('callback_requested', { call: call.call, phone: (lead && lead.phone) || call.phone });
+    console.log('[' + call.call.slice(0, 8) + '] caller asked for a callback and none was booked; number recorded for the counsellor');
   }
   const payload = {
     event: 'call_ended', id: call.call, channel: call.channel, direction: call.direction, phone: (lead && lead.phone) || call.phone,

@@ -22,8 +22,17 @@ const QUIET_MS = 700;         // this long without new audio after the last word
 const NO_VOICE_MS = 5000;     // this long without any audio means the voice failed
 const STT_QUIET_MS = 10000;   // audio arriving for this long with no word from the recogniser gets logged
 const CHARS_PER_SECOND = 15;  // rough speaking rate, used to work out how much of a reply was heard
-// A goodbye means the call is over: she should not need the caller to ask her to hang up.
-const GOODBYE = /\b(bye|goodbye|alvida|shukriya aapka|din achha ho|thank you for your time)\b/i;
+// A goodbye means the call is over, but only a real closing turn: the farewell has to be the
+// last thing she says, it must not be a question, and it must not be a passing "bye" mid-call.
+const FAREWELL = /^(okay |ok |alright |theek hai |achha )?(bye|bye bye|goodbye|alvida|thank you for your time|thanks for your time|shukriya[^.!?]*|aapka time dene ke liye[^.!?]*|aapka din achha ho|have a (good|nice) day|take care)[.! ]*$/i;
+function isFarewell(text) {
+  const clean = String(text).trim();
+  if (!clean || clean.includes('?')) return false;
+  const sentences = clean.split(/(?<=[.!])\s+/).map(x => x.trim()).filter(Boolean);
+  if (!sentences.length) return false;
+  const last = sentences[sentences.length - 1];
+  return FAREWELL.test(last) && last.split(/\s+/).length <= 12;
+}
 const WANTS_CALLBACK = /(call ?back|callback|call kar|phone kar|baat karwa|call karwa|call karna|call kar dena)/i;
 
 const words = t => t.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]+/gu, ' ').split(/\s+/).filter(Boolean);
@@ -86,7 +95,7 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
 
   // ---------- speaking ----------
   function newTurn(interruptible) {
-    turn = { id: ++turnCount, interruptible, text: '', pending: '', said: false, bytes: 0, held: [], flushed: false,
+    turn = { id: ++turnCount, interruptible, text: '', pending: '', said: false, bytes: 0, held: [], flushed: false, spoken: 0,
       abort: new AbortController(), reply: null, before: 0, then: null, heardAt: speechEndAt, retried: false, timers: {} };
     line.tell({ type: 'say', turn: turn.id });
     return turn;
@@ -167,7 +176,7 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
     lastActive = Date.now();
     transcript.push({ who: 'agent', text: t.text.trim() });
     if (t.then) return hangUp(t.then.end, t.then.transfer);
-    if (GOODBYE.test(t.text)) { log('turn', t.id, 'goodbye spoken, ending the call'); return hangUp('agent_goodbye'); }
+    if (isFarewell(t.text)) { log('turn', t.id, 'closing turn spoken, ending the call'); return hangUp('agent_goodbye'); }
     if (failures >= 3) return sayAndEnd(CANNED.trouble, 'technical_problem');
     if (queued.length) { queued.splice(0).forEach(x => history.push({ role: 'user', content: x })); respond(false); }
   }
@@ -226,6 +235,7 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
         waitForWords();
         const msg = await brain.reply({
           history, tools: toolDefs, signal: t.abort.signal,
+          maxTokens: cfg.MAX_TOKENS + (toolDefs.length ? cfg.TOOL_HEADROOM : 0),
           onText(delta) {
             if (t !== turn) return;
             waitForWords();
@@ -233,7 +243,9 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
             for (;;) {
               const [ready, rest] = cutSpeech(t.pending, !t.said);
               if (!ready) break;
-              t.pending = rest; speak(t, ready);
+              t.pending = rest;
+              // The request has room for a tool call; what the caller hears stays short.
+              if (t.spoken < cfg.SPOKEN_MAX_CHARS) { speak(t, ready); t.spoken += ready.length; }
             }
           }
         }).finally(() => clearTimeout(slow));
@@ -272,7 +284,7 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
       t.text = t.pending = t.then ? (t.then.transfer ? CANNED.transfer : CANNED.bye) : CANNED.retry;
       if (!t.then) history.push(t.reply = { role: 'assistant', content: t.text });
     }
-    log('turn', t.id, 'reply', JSON.stringify(t.text.trim().slice(0, 400)));
+    log('turn', t.id, 'reply chars=' + t.text.trim().length + ' sentences=' + (t.text.match(/[.!?]/g) || []).length);
     line.tell({ type: 'say_text', turn: t.id, text: t.text.trim() });
     finishSpeaking(t);
   }
@@ -300,7 +312,8 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
     }
     lastActive = Date.now(); prompts = 0; lastText = text;
     if (!callbackAsked && WANTS_CALLBACK.test(text)) { callbackAsked = text; log('caller asked for a callback'); }
-    log('heard', JSON.stringify(text.slice(0, 400)), 'stt+' + (speechEndAt ? Date.now() - speechEndAt : 0) + 'ms');
+    // No transcript text in the log: that a turn happened, its size and its timing only.
+    log('heard words=' + words(text).length + ' chars=' + text.length, 'stt+' + (speechEndAt ? Date.now() - speechEndAt : 0) + 'ms');
     line.tell({ type: 'heard', text });
     transcript.push({ who: 'caller', text });
     if (turn && !turn.interruptible) { queued.push(text); return; }
@@ -370,4 +383,4 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
   };
 }
 
-module.exports = { startCall, isNod, isEcho, cutSpeech };
+module.exports = { startCall, isNod, isEcho, cutSpeech, isFarewell };

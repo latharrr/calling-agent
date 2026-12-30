@@ -36,9 +36,9 @@ function withCachePoint(history) {
 
 // Thinking is off because it costs seconds of silence, and because an interrupted reply has to
 // be shortened in the history, which the API does not allow next to thinking blocks.
-function reply({ history, tools, signal, onText }) {
+function reply({ history, tools, signal, onText, maxTokens }) {
   const stream = client.messages.stream({
-    model: cfg.LLM_MODEL, max_tokens: cfg.MAX_TOKENS,
+    model: cfg.LLM_MODEL, max_tokens: maxTokens || cfg.MAX_TOKENS,
     thinking: { type: 'disabled' }, output_config: { effort: 'low' },
     system: SYSTEM, tools, messages: withCachePoint(history)
   }, { signal });

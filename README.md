@@ -107,7 +107,7 @@ branch, and why:
 | setting | live value | why |
 | --- | --- | --- |
 | `PER_IP` | `0`, and the check is skipped when it is 0 | the owner asked for no per-caller rate limit; the only ceilings are 25 concurrent calls and 1440 minutes a day, which cannot refuse a normal day |
-| `MAX_TOKENS` | `140`, and the floor that raised it to 300 is gone | short spoken replies, faster first audio; a tool call can be cut off at 140, which is the trade the owner chose |
+| `MAX_TOKENS` | `140`, plus `TOOL_HEADROOM` 180 for the request, with `SPOKEN_MAX_CHARS` 220 on what is actually said | a tool call needs room for its JSON; the caller still hears only the first two sentences |
 | `QUIET_MS` | `700` (was 1500) | the pause after the last audio that ends a spoken turn; 1500 made the next turn feel late |
 | `OPENING` | set in `.env` to the Grad Globe opening with "I keep a written note of this call" | the prompt tells the model it has already said this line, so the two must match; and the call is transcribed, not recorded |
 | `STORE_LEADS`, `STORE_TRANSCRIPTS` | `0` | no student data is written until the client answers the consent question |
@@ -120,6 +120,9 @@ branch, and why:
 | callback | `book_callback` is required when a caller asks, with a `callback_requested` row if it still fails | the request must never exist only as a sentence in a summary |
 | `STT_KEYTERMS` | 26 domain words in `.env` | names, countries, courses and tests the recogniser should expect |
 | `STT QUIET` | logged when audio arrives but the recogniser says nothing for 10 s | the failure that made a call look like it had stopped listening |
+| logging | per turn: turn number, word and character counts, timings, outcome. No transcript text | the server claims to write no student data, so the log must not contain their words |
+| goodbye | only a real closing turn ends the call: the farewell must be the last sentence, not a question, and short | a passing "bye" mid-sentence used to hang up on people |
+| signature without a token | refused and logged loudly | failing closed is right for a phone line we control |
 | student database | `CRM_ENABLED=0`, design in `docs/crm-integration.md`, mock at `tools/mock-crm.js` | built, off, and inert until the client gives an endpoint and answers consent |
 
 The prompt (`prompt.txt`) is client content and is not in this repository. What changed in it

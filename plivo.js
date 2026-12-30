@@ -19,7 +19,10 @@ function signature(method, url, body, nonce, token) {
 function isFromPlivo(req, body) {
   const nonce = req.headers['x-plivo-signature-v3-nonce'];
   const given = req.headers['x-plivo-signature-v3'];
-  if (!cfg.PLIVO_AUTH_TOKEN) { console.log('[plivo] signature check off: no PLIVO_AUTH_TOKEN'); return true; }
+  if (!cfg.PLIVO_AUTH_TOKEN) {
+    console.error('[plivo] SIGNATURE REJECTED - PLIVO_AUTH_TOKEN is not set, so no phone request can be verified. Refusing it.', req.method, req.url);
+    return false;
+  }
   if (!nonce || !given) {
     console.error('[plivo] SIGNATURE REJECTED - no signature headers on the request.', req.method, req.url, 'ua', req.headers['user-agent'], 'ip', req.headers['x-real-ip']);
     return false;
