@@ -86,6 +86,8 @@ module.exports = {
   REPROMPT_HINGLISH: env.REPROMPT_HINGLISH || 'मैं यहीं हूँ, आराम से बताइए।',
 
   HUMAN_NUMBER: (env.HUMAN_NUMBER || '').replace(/\D/g, ''),
+  // Where the note after every call goes. Empty means it waits in data/last-note.json.
+  OWNER_SMS_TO: (env.OWNER_SMS_TO || '').replace(/\D/g, ''),
   WEBHOOK_URL: env.WEBHOOK_URL || '',
   WEBHOOK_SECRET: env.WEBHOOK_SECRET || '',
 

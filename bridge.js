@@ -84,6 +84,46 @@ async function afterCall({ call, transcript, lead, callback }) {
   const told = await crm.notify(payload);
   if (told && told.ok === false) store.record('crm_notify_failed', { call: call.call, problem: told.problem });
   await notify(payload);
+  await noteOwner(payload);
+}
+
+// The owner hears about every call on his own phone. The note is built from the conversation while
+// it is in memory and is not stored with the transcript; until a channel is configured it waits in
+// a single file that is overwritten by the next call.
+const OWNER_OUTCOME = {
+  qualified: 'lead ban gaya', callback_booked: 'callback book hua', not_interested: 'interest nahi tha',
+  wrong_number: 'galat number', do_not_call: 'call na karne ko bola', caller_left: 'caller ne khud kaat diya',
+  no_response: 'koi jawab nahi mila', time_limit: 'time limit', voice_unavailable: 'voice fail ho gayi',
+  technical_problem: 'technical dikkat', agent_goodbye: 'normal goodbye', restart: 'deploy ke waqt band hui', other: 'samajh nahi aaya'
+};
+async function noteOwner(payload) {
+  const n = payload.notes || {};
+  const mins = Math.floor((payload.seconds || 0) / 60), secs = (payload.seconds || 0) % 60;
+  const lines = [
+    'GradGlobe call · ' + (payload.direction === 'outbound' ? 'outbound' : 'inbound') + ' · ' +
+      (mins ? mins + 'm ' : '') + secs + 's · ' + (payload.phone || 'unknown number'),
+    n.owner_note ? n.owner_note.trim() : (n.summary || 'Call ke baare mein kuch nahi mila.'),
+    'Kaisi gayi: ' + (OWNER_OUTCOME[payload.outcome] || payload.outcome) +
+      ' · callback: ' + (payload.callback && payload.callback.time ? payload.callback.time : 'nahi') +
+      ' · interest: ' + (n.interest || 'unknown')
+  ];
+  const text = lines.join('\n').slice(0, 900);
+  store.record('owner_note', { call: payload.id });   // that it happened, not what it said
+  const to = (cfg.OWNER_SMS_TO || '').replace(/\D/g, '');
+  if (to && cfg.PLIVO_FROM && cfg.PLIVO_AUTH_ID) {
+    try {
+      const r = await fetch(cfg.PLIVO_URL + '/v1/Account/' + cfg.PLIVO_AUTH_ID + '/Message/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Basic ' + Buffer.from(cfg.PLIVO_AUTH_ID + ':' + cfg.PLIVO_AUTH_TOKEN).toString('base64') },
+        body: JSON.stringify({ src: cfg.PLIVO_FROM, dst: to, text }),
+        signal: AbortSignal.timeout(10000)
+      });
+      if (r.ok) { console.log('[' + payload.id.slice(0, 8) + '] owner note sent by SMS'); return; }
+      console.error('[' + payload.id.slice(0, 8) + '] owner SMS failed: HTTP ' + r.status + ' ' + (await r.text()).slice(0, 120));
+    } catch (e) { console.error('[' + payload.id.slice(0, 8) + '] owner SMS failed:', e.message); }
+  }
+  fs.writeFileSync(path.join(cfg.DATA_DIR, 'last-note.json'), JSON.stringify({ at: new Date().toISOString(), call: payload.id, to: to || null, text }, null, 1), { mode: 0o600 });
+  console.log('[' + payload.id.slice(0, 8) + '] owner note ready (' + text.length + ' chars)');
 }
 async function notify(payload) {
   if (!cfg.WEBHOOK_URL) return;
