@@ -346,7 +346,7 @@ wss.on('connection', (client, req) => {
 
   // opening line
   (async () => {
-    const opening = process.env.OPENING || "Hi, this is Aisha, Grad Globe's AI assistant, calling about your study abroad enquiry, and this call is recorded for quality.";
+    const opening = process.env.OPENING || "Hi, this is Aisha, Grad Globe's AI assistant, calling about your study abroad enquiry. I keep a written note of this call for the team.";
     history.push({ role: 'assistant', content: opening });
     lastAssistantText = opening; lastAssistantAt = Date.now();
     const turn = ++turnId;
@@ -460,7 +460,7 @@ function handlePlivo(sock, req) {
     if (m.event === 'start') {
       streamId = m.start && m.start.streamId;
       console.log('[plivo] stream start', streamId, JSON.stringify(m.start && m.start.mediaFormat), 'callId', m.start && m.start.callId);
-      const opening = process.env.OPENING || "Hi, this is Aisha, Grad Globe's AI assistant, calling about your study abroad enquiry, and this call is recorded for quality.";
+      const opening = process.env.OPENING || "Hi, this is Aisha, Grad Globe's AI assistant, calling about your study abroad enquiry. I keep a written note of this call for the team.";
       history.push({ role: 'assistant', content: opening });
       lastReply = opening;
       speak(opening);
