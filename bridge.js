@@ -134,7 +134,7 @@ function sarvamSocket(onEvent, fmt) {
   const qs = new URLSearchParams({
     language_code: 'hi-IN', model: 'saaras:v4', mode: 'codemix', endpointing: 'vad',
     encoding: web ? 'linear16' : 'mulaw', sample_rate: web ? '16000' : '8000',
-    silence_duration_ms: process.env.SILENCE_MS || '250', threshold: process.env.VAD_THRESHOLD || '0.25'
+    silence_duration_ms: web ? (process.env.SILENCE_MS || '300') : (process.env.SILENCE_MS_PHONE || '500'), threshold: process.env.VAD_THRESHOLD || '0.25'
   });
   const ws = new WebSocket('wss://api.sarvam.ai/speech-to-text-realtime/ws?' + qs, ['api-subscription-key.' + SARVAM]);
   ws.onmessage = e => { try { onEvent(JSON.parse(e.data)); } catch (err) {} };
@@ -370,13 +370,20 @@ function handlePlivo(sock, req) {
   let streamId = null, sar = null, closed = false, busy = false, history = [], lastReply = '';
   const queued = [];
   let lastAudioAt = Date.now(), lastPromptAt = 0, audioChunks = 0, speechEndedAt = 0;
+  let lastVoiceAt = Date.now(), lastSttEventAt = Date.now(), framesIn = 0, sttQuietLoggedAt = 0, lastHeard = '';
   const logp = (...a) => console.log('[plivo]', ...a);
   const watchdog = setInterval(() => {
     if (closed) return;
-    if (!busy && Date.now() - lastAudioAt > 8000 && Date.now() - lastPromptAt > 20000) {
+    const quiet = Date.now() - lastAudioAt, sinceVoice = Date.now() - lastVoiceAt;
+    if (framesIn > 0 && Date.now() - lastSttEventAt > 10000 && Date.now() - sttQuietLoggedAt > 15000) {
+      sttQuietLoggedAt = Date.now();
+      logp('STT QUIET', Math.round((Date.now() - lastSttEventAt) / 1000) + 's with no transcript while', framesIn, 'media frames arrived - the recogniser, not the caller, is the problem');
+    }
+    if (!busy && quiet > 12000 && sinceVoice > 12000 && Date.now() - lastPromptAt > 25000) {
       lastPromptAt = Date.now();
-      logp('SILENT for', Math.round((Date.now() - lastAudioAt) / 1000) + 's - prompting caller');
-      speak('Sorry, are you still there?').then(() => logp('prompt done'));
+      logp('SILENT for', Math.round(quiet / 1000) + 's - prompting caller');
+      const hinglish = /[\u0900-\u097F]|\b(hai|nahi|haan|kya|kaise|mujhe|aap)\b/i.test(lastHeard || '');
+      speak(hinglish ? 'Haan, main yahin hoon. Aap bataiye, kya soch rahe hain?' : 'Yes, I am here. Go ahead, what are you thinking?').then(() => logp('prompt done'));
     }
   }, 4000);
   let callTts = null, sentThisTurn = 0, quietTimer = null, silenceTimer = null, turnDone = null, turnHeardAt = 0;
@@ -463,10 +470,13 @@ function handlePlivo(sock, req) {
       sarAttempts++;
       sar = sarvamSocket(async ev => {
         if (closed) return;
-        if (ev.event === 'vad.speech_start') { try { sock.send(JSON.stringify({ event: 'clearAudio', streamId })); } catch (e) {} if (turnDone) turnDone(null); }
-        if (ev.event === 'vad.speech_end') { speechEndedAt = Date.now(); }
+        if (ev.event === 'transcript.partial') { lastSttEventAt = Date.now(); lastVoiceAt = Date.now(); return; }
+        if (ev.event === 'vad.speech_start') { lastVoiceAt = lastSttEventAt = Date.now(); try { sock.send(JSON.stringify({ event: 'clearAudio', streamId })); } catch (e) {} if (turnDone) turnDone(null); }
+        if (ev.event === 'vad.speech_end') { speechEndedAt = Date.now(); lastVoiceAt = lastSttEventAt = Date.now(); }
         if (ev.event === 'transcript.final' && ev.text && ev.text.trim()) {
           const text = ev.text.trim();
+          lastSttEventAt = lastVoiceAt = Date.now();
+          lastHeard = text;
           logp('heard', JSON.stringify(text.slice(0, 100)), 'stt+' + (speechEndedAt ? Date.now() - speechEndedAt : 0) + 'ms');
           if (isEcho(text, lastReply)) { logp('echo dropped'); return; }
           if (busy) { queued.push(text); logp('queued while busy', queued.length); return; }
@@ -481,8 +491,9 @@ function handlePlivo(sock, req) {
       };
       openSar();
     }
-    if (m.event === 'media' && m.media && m.media.payload && sar && sar.readyState === 1) {
-      sar.send(Buffer.from(m.media.payload, 'base64'));
+    if (m.event === 'media' && m.media && m.media.payload) {
+      framesIn++;
+      if (sar && sar.readyState === 1) sar.send(Buffer.from(m.media.payload, 'base64'));
     }
     if (m.event === 'stop') { closed = true; try { sar && sar.close(); } catch (e) {} try { sock.close(); } catch (e) {} }
   });
