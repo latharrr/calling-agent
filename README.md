@@ -35,6 +35,7 @@ prompt.example.txt            shape of the system prompt; the real prompt.txt is
 package.json                  one dependency: ws
 deploy/nginx-call.143.lat.conf   nginx site: tls, websocket upgrade, buffering off, 600s timeouts
 deploy/install.sh             npm install, pm2 start, health check
+dial.js                       place one outbound call through Plivo onto the same phone path
 ```
 
 ## Run it
@@ -72,6 +73,10 @@ Names only. Nothing here has a default secret.
 | `SILENCE_MS` | no | how long a pause ends the caller's turn | `300` |
 | `VAD_THRESHOLD` | no | voice-activity sensitivity on the STT stream | `0.25` |
 | `OPENING` | no | first line spoken when a call connects | built-in greeting |
+| `PLIVO_AUTH_ID` | for dialling | Plivo console Auth ID, used by `dial.js` | none |
+| `PLIVO_AUTH_TOKEN` | for dialling | Plivo console Auth Token, used by `dial.js` | none |
+| `PLIVO_FROM` | for dialling | number with the application attached, E.164 without the plus | none |
+| `ANSWER_URL` | no | where `dial.js` points the answer URL | `https://call.143.lat/plivo/answer` |
 
 ## Endpoints
 
@@ -110,7 +115,9 @@ Not proven, and worth knowing before relying on it:
   26 `playAudio` frames, first audio within about a second of each reply). No real number has
   dialled in or been dialled yet: that needs a Plivo account in the India region, KYC, a
   number, and an application pointed at `/plivo/answer`.
-- There is no outbound dialler. The phone path answers calls; nothing places them.
+- Outbound dialling is `dial.js`: it asks Plivo to call a number and point the answer URL at
+  `/plivo/answer`, so the agent talks through the same path as an inbound call. It has not
+  placed a real call yet, and nothing schedules or retries dials: one number per run.
 - There is no per-caller rate limit by design; the only ceilings are 25 concurrent calls and
   30 minutes per call. A stuck caller can hold a line for the full 30 minutes.
 - Phone-path latency has been measured only against the Plivo-protocol simulator, not on a
