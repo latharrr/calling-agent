@@ -397,11 +397,8 @@ function startCall({ id, line, isPhone, phone, direction, known, stt, onClose })
       latencies: sorted, usage
     };
     store.record('call', call);
-    // A request is not a booking. Named honestly so a counsellor follows it up instead of silence.
-    if (callbackAsked && !facts.callback) {
-      store.record('callback_requested_unbooked', { call: id, phone: phone || null });
-      log('callback requested but never booked: recorded for follow-up');
-    }
+    // The callback_requested row is written in bridge.js afterCall: one row per request, and it
+    // already skips someone who asked not to be called.
     store.saveCall(id, Object.assign({}, call, { lead: facts.lead, callback: facts.callback, transcript }));
     log('ended', outcome, call.seconds + 's');
     line.end(outcome, Boolean(transfer));
