@@ -125,5 +125,22 @@ branch, and why:
 | signature without a token | refused and logged loudly | failing closed is right for a phone line we control |
 | student database | `CRM_ENABLED=0`, design in `docs/crm-integration.md`, mock at `tools/mock-crm.js` | built, off, and inert until the client gives an endpoint and answers consent |
 
+### The risk we accepted, on the record
+
+There is no per-caller limit, by the owner's explicit instruction. The consequences, so nobody
+discovers them by bill:
+
+- One visitor can open all 25 concurrent calls on their own and hold them for the full 30 minutes
+  each. Twenty-five calls are 750 minutes of speech in, model, and speech out, all billable.
+- `DAILY_MINUTES` (1440) is the only ceiling after that. It stops new calls once the day's minutes
+  are used, but it does not stop a single caller from spending a large part of a day's minutes.
+- Every simulated call in development also spends real money at Sarvam and Anthropic. Testing
+  against the live pipeline is not free; an evening of it once exhausted the Sarvam balance and
+  left the number silent until it was topped up.
+
+If that becomes a problem, the smallest fix is a per-network cap that is high enough never to
+touch a real caller (the code still supports `PER_IP`), or a prepaid balance alert with the
+provider. Neither is switched on today.
+
 The prompt (`prompt.txt`) is client content and is not in this repository. What changed in it
 tonight is recorded in `docs/knowledge-base-changes.md`.
