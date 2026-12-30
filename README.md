@@ -1,135 +1,126 @@
 # GradGlobe calling agent
 
-A voice agent that talks to study-abroad enquiries by phone or in a browser. Speech in,
-speech out, a Claude model in the middle, and a system prompt plus knowledge base that keep
-the agent to the facts it is allowed to state. It is built as a qualifier: it finds out what
-the caller wants and hands that to a human counsellor.
-
-## How it works
+A voice agent that talks to study-abroad enquiries by phone or in a browser. It finds out what
+the caller wants, saves the lead, books a callback or transfers to a person, and leaves a
+summary for the counsellor. It understands English, Hindi and a mix of the two.
 
 ```
-caller (browser mic or phone)  ->  bridge.js  ->  Sarvam streaming STT  ->  Claude  ->  Sarvam streaming TTS  ->  caller
+caller (browser or phone) -> bridge.js -> Sarvam speech to text -> Claude -> Sarvam text to speech -> caller
 ```
 
-- **Browser path** (`/voice?fmt=web`): the page captures 16 kHz PCM16 and streams it up. The
-  reply comes back as mu-law 8 kHz chunks that the page plays from a queue, tagged with a turn
-  id so a barge-in can drop the rest of the previous reply.
-- **Phone path** (`/plivo/answer` + `/plivo/stream`): Plivo Audio Streaming sends base64 mu-law
-  8 kHz frames and expects `playAudio` back in the same format, so nothing is transcoded
-  anywhere in the chain.
-
-Both paths share the same STT, model call and TTS code. One long-lived Sarvam TTS socket is
-kept per call and reused across turns; the end of a spoken turn is detected by a short quiet
-gap in the returning audio, not by the socket's completion event (that event only arrives after
-the whole text is spoken, and on a fresh socket it can be very late or never, which stalls the
-call).
-
-## Layout
-
-```
-bridge.js                     server: http + websocket routing, STT/LLM/TTS glue, caps, kill switch
-public/index.html             the public page
-public/app.js                 page client: mic capture, playback queue, turn ids
-prompt.example.txt            shape of the system prompt; the real prompt.txt is not committed
-.env.example                  every environment variable, names and defaults, no values
-package.json                  one dependency: ws
-deploy/nginx-call.143.lat.conf   nginx site: tls, websocket upgrade, buffering off, 600s timeouts
-deploy/install.sh             npm install, pm2 start, health check
-dial.js                       place one outbound call through Plivo onto the same phone path
-```
+The browser and the phone run the same conversation code (`call.js`).
 
 ## Run it
 
+Needs Node 22 or newer.
+
 ```bash
-npm install ws
-cp .env.example .env          # then fill SARVAM_KEY and ANTHROPIC_KEY
-cp prompt.example.txt prompt.txt   # then put the real system prompt + knowledge base in it
-node bridge.js                # or: bash deploy/install.sh
-curl localhost:3212/api/health
+npm ci
+cp .env.example .env               # fill SARVAM_KEY and ANTHROPIC_KEY
+cp prompt.example.txt prompt.txt   # write the real prompt and knowledge base here
+npm start                          # or: bash deploy/install.sh
+npm test                           # no keys or network needed
 ```
 
-The bridge reads `.env` from its own directory if present; variables already set in the
-environment win. Behind nginx, the site needs the websocket upgrade headers and buffering off
-(see `deploy/nginx-call.143.lat.conf`), otherwise audio arrives in bursts and the caller hears
-choppy speech.
+`.env.example` lists every setting with its default. Behind nginx, the site needs the websocket
+upgrade headers and buffering off (see `deploy/nginx-call.143.lat.conf`), or the audio is choppy.
 
-## Environment variables
+## Files
 
-Names only. Nothing here has a default secret.
-
-| variable | required | what it does | default in code |
-| --- | --- | --- | --- |
-| `SARVAM_KEY` | yes | Sarvam API key, used for both STT and TTS | none |
-| `ANTHROPIC_KEY` | yes | Anthropic API key, writes the replies | none |
-| `LLM_MODEL` | no | model that writes the replies | `claude-haiku-5-5` |
-| `MAX_TOKENS` | no | cap on a spoken reply | `140` |
-| `PORT` | no | http/ws port | `3212` |
-| `SESSION_MS` | no | longest a single call can run | `1800000` (30 min) |
-| `MAX_LIVE` | no | most concurrent calls accepted | `25` |
-| `PER_IP` | no | unused, kept for compatibility; no per-caller limit is applied | `3` |
-| `KILL_FILE` | no | if this path exists, the page answers 503 and calls are refused | `/srv/gradglobe-call/KILL` |
-| `TTS_MODEL` | no | Sarvam TTS model | `bulbul:v3` in code, `bulbul:v4-flash` in the live deploy |
-| `TTS_SPEAKER` | no | Sarvam voice | `priya` in code, `simran_enhi_customer` in the live deploy |
-| `SILENCE_MS` | no | how long a pause ends the caller's turn | `300` |
-| `VAD_THRESHOLD` | no | voice-activity sensitivity on the STT stream | `0.25` |
-| `OPENING` | no | first line spoken when a call connects | built-in greeting |
-| `PLIVO_AUTH_ID` | for dialling | Plivo console Auth ID, used by `dial.js` | none |
-| `PLIVO_AUTH_TOKEN` | for dialling | Plivo console Auth Token, used by `dial.js` | none |
-| `PLIVO_FROM` | for dialling | number with the application attached, E.164 without the plus | none |
-| `ANSWER_URL` | no | where `dial.js` points the answer URL | `https://call.143.lat/plivo/answer` |
-
-## Endpoints
-
-| path | what it does |
+| file | what it does |
 | --- | --- |
-| `GET /` , `GET /app.js` | the page and its client |
-| `GET /api/health` | `{ok, live, caps}` |
-| `POST /api/allow` | page asks permission to start; sets a session cookie, refuses when full |
-| `WS /voice?fmt=web\|phone` | audio in and out; `web` is 16 kHz PCM16 up, mu-law down |
-| `GET|POST /plivo/answer` | returns the `<Stream>` XML that points Plivo at the websocket |
-| `WS /plivo/stream` | Plivo media events in, `playAudio` / `clearAudio` out |
+| `bridge.js` | web server, websockets, Plivo webhooks, limits, summary and webhook after a call |
+| `call.js` | one conversation: turns, interruptions, silence, ending |
+| `brain.js` | Claude requests: replies and the call summary |
+| `tools.js` | what the agent can do: save a lead, book a callback, transfer, do not call, end the call |
+| `sarvam.js` | speech to text and text to speech, with reconnects |
+| `plivo.js` | signature check, call XML, placing calls |
+| `store.js` | call records on disk |
+| `dial.js` | outbound calls |
+| `stats.js` | results and reply speed |
+| `public/` | the web page |
 
-## What is live, and what is not proven
+## Phone calls
 
-Live and measured:
+1. Get a Plivo account in the India region, finish KYC and rent a number.
+2. Set `PLIVO_AUTH_ID`, `PLIVO_AUTH_TOKEN`, `PLIVO_FROM` and `PUBLIC_URL`, then restart. The
+   bridge refuses phone calls without the token.
+3. In Plivo, point the number's application at `https://<your address>/plivo/answer`.
+4. Set `HUMAN_NUMBER` if callers should be transferred to a person. If nobody answers the
+   transfer, the caller is told so and a callback is saved.
 
-- The browser path on `https://call.143.lat`: real calls, real audio both ways, barge-in, echo
-  guard, 30-minute session ceiling, kill switch.
-- Speech-to-speech latency on that path, end of caller's speech to first audio out:
-  **0.99–1.5 s**, of which about 90–300 ms is the STT final, 630–930 ms is the model's first
-  token, and 200–250 ms is the first TTS chunk.
-- Streaming settings in use: STT `saaras:v4` with codemix and VAD, 300 ms silence before the
-  turn is finalised, model replies capped at 140 tokens and streamed, TTS `bulbul:v4-flash`
-  with mu-law 8 kHz output so the phone path needs no transcoding.
-- Both paths stream the reply into the voice while the model is still writing it, so the
-  caller hears the first phrase instead of waiting for the whole answer. On the phone path
-  that put speech end to first audio at **1.07-1.20 s** alone and 1.15-1.48 s with two calls
-  running at once, of which 110-240 ms is the STT final, 600-900 ms the model's first token
-  and 200-250 ms the first TTS chunk.
+Calling out:
 
-Not proven, and worth knowing before relying on it:
+```bash
+DRY_RUN=1 node dial.js leads.csv   # shows who would be called
+node dial.js leads.csv             # calls everyone who is due, then exits
+node dial.js +919812345678         # one number you have permission to call
+```
 
-- **The Plivo phone path has never carried a real carrier call end to end.** The endpoints,
-  the `<Stream>` XML, the media format and the barge-in path have been exercised against a
-  local simulator that speaks Plivo's protocol, and audio comes back correctly (28 s of audio,
-  26 `playAudio` frames, first audio within about a second of each reply). No real number has
-  dialled in or been dialled yet: that needs a Plivo account in the India region, KYC, a
-  number, and an application pointed at `/plivo/answer`.
-- Outbound dialling is `dial.js`: it asks Plivo to call a number and point the answer URL at
-  `/plivo/answer`, so the agent talks through the same path as an inbound call. It has not
-  placed a real call yet, and nothing schedules or retries dials: one number per run.
-- There is no per-caller rate limit by design; the only ceilings are 25 concurrent calls and
-  30 minutes per call. A stuck caller can hold a line for the full 30 minutes.
-- Phone-path latency has been measured only against the Plivo-protocol simulator, not on a
-  real carrier call. The pipeline after the first media frame is the same code as the browser
-  path, so the expectation is that it matches, but that is an expectation.
-- The Fish Audio agent this was ported from cannot be used as the voice here: those API keys
-  are agent-scoped and the text-to-speech endpoint answers 403.
+`leads.csv` needs the columns `phone`, `name`, `consent` and `interest`. Only rows with
+`consent` set to `yes` are called. Nobody is called outside `CALL_HOURS`, after asking not to
+be called, or again once they have been reached. Run the command again, by hand or from cron,
+for the retries. Don't run two at once, or someone may be called twice.
 
-## Notes
+India has rules for automated and marketing calls, including number series, consent and the
+do-not-disturb register. This code does not check that register. Ask Plivo what applies to you
+before calling a list.
 
-- Replies are short on purpose: the model is told to answer in a sentence or two and ask one
-  question at a time, and `MAX_TOKENS` enforces it.
-- A transcript that arrives while the agent is speaking is queued, not dropped.
-- If a turn produces no audio, the server logs it and the caller gets a prompt rather than
-  silence.
+## Records
+
+- `data/events.jsonl`: calls, leads, callbacks, do-not-call requests and dials.
+- `data/calls/<id>.json`: the transcript, deleted after `RETAIN_DAYS`.
+- `WEBHOOK_URL` gets each finished call as JSON: outcome, lead, callback and summary.
+- `node stats.js 7`: the last seven days.
+
+These files hold names and phone numbers. They are readable only by the user running the server
+and are ignored by git. Audio is not stored. Keep a backup of `events.jsonl`: it holds the
+do-not-call list.
+
+## Limits
+
+| setting | limit |
+| --- | --- |
+| `MAX_LIVE` | calls at once, browser and phone together |
+| `PER_IP` | browser calls at once from one network |
+| `DAILY_MINUTES` | call minutes per day |
+| `SESSION_MS` | length of one call |
+| `KILL_FILE` | while this file exists, no new call starts |
+
+## What has not been proven
+
+- **This version has not carried a real phone call.** The phone path is tested against local stand-ins for
+  Plivo, Sarvam and Claude. The signature check was compared with Plivo's own library.
+- This version has not run against the live Sarvam and Claude services. The earlier version
+  started answering 0.99 to 1.5 seconds after the caller stopped speaking in the browser.
+  Measure again with `stats.js`.
+- The words that count as a nod ("haan", "okay") and the echo check are first guesses. Listen
+  to about 20 real calls and adjust them in `call.js`.
+
+## What main actually is
+
+`main` is the rebuild architecture (bridge.js + call.js + sarvam.js + brain.js + plivo.js +
+tools.js + store.js + config.js) plus the choices that are running on the live server. If this
+file and the server ever disagree, this file is wrong. The differences from the `rebuild`
+branch, and why:
+
+| setting | live value | why |
+| --- | --- | --- |
+| `PER_IP` | `0`, and the check is skipped when it is 0 | the owner asked for no per-caller rate limit; the only ceilings are 25 concurrent calls and 1440 minutes a day, which cannot refuse a normal day |
+| `MAX_TOKENS` | `140`, and the floor that raised it to 300 is gone | short spoken replies, faster first audio; a tool call can be cut off at 140, which is the trade the owner chose |
+| `QUIET_MS` | `700` (was 1500) | the pause after the last audio that ends a spoken turn; 1500 made the next turn feel late |
+| `OPENING` | set in `.env` to the Grad Globe opening with "I keep a written note of this call" | the prompt tells the model it has already said this line, so the two must match; and the call is transcribed, not recorded |
+| `STORE_LEADS`, `STORE_TRANSCRIPTS` | `0` | no student data is written until the client answers the consent question |
+| `SILENCE_MS_PHONE` | `500` | the phone path gives the caller more room than the page (300); 350 was measured and gave nothing but more cut-offs |
+| `STREAM` content type | `audio/x-l16;rate=16000`, and the bridge follows whatever `mediaFormat` Plivo actually sends | Plivo honours wideband; the bridge stays correct if it falls back to mu-law |
+| voice sockets | a warm spare socket per call | an interruption moves to an already-open socket instead of paying for a connection |
+| caller-talking hold | `600 ms` | the agent does not start talking over a caller who has begun again; 1500 held replies for seconds |
+| goodbye | the call ends when the goodbye audio has finished | she used to say goodbye and leave the line open |
+| dead voice | the call ends with `voice_unavailable` | a voice provider outage must not leave a caller on a silent line |
+| callback | `book_callback` is required when a caller asks, with a `callback_requested` row if it still fails | the request must never exist only as a sentence in a summary |
+| `STT_KEYTERMS` | 26 domain words in `.env` | names, countries, courses and tests the recogniser should expect |
+| `STT QUIET` | logged when audio arrives but the recogniser says nothing for 10 s | the failure that made a call look like it had stopped listening |
+| student database | `CRM_ENABLED=0`, design in `docs/crm-integration.md`, mock at `tools/mock-crm.js` | built, off, and inert until the client gives an endpoint and answers consent |
+
+The prompt (`prompt.txt`) is client content and is not in this repository. What changed in it
+tonight is recorded in `docs/knowledge-base-changes.md`.

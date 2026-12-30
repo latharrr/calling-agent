@@ -1,0 +1,373 @@
+// One conversation, the same for the browser and the phone. The `line` hides the difference:
+//   line.audio(b64, turn)  play mu-law 8 kHz      line.clear()     drop everything not yet played
+//   line.mark(turn)        call marked(turn) when playback gets here
+//   line.tell(message)     tell the page something (the phone ignores it)
+//   line.end(reason, transfer)  close the connection
+const cfg = require('./config');
+const store = require('./store');
+const sarvam = require('./sarvam');
+const brain = require('./brain');
+const tools = require('./tools');
+
+const CANNED = {
+  retry: 'Sorry, I missed that. Could you say it again?',
+  refused: 'I can\'t help with that one, but a counsellor can. Is there anything else about studying abroad?',
+  trouble: 'I\'m sorry, we have a technical problem on this line. A counsellor will follow up with you. Goodbye.',
+  idle: 'I can\'t hear you, so I\'ll end the call here. Goodbye.',
+  time: 'I\'m sorry, we have reached the time limit for this call. Goodbye.',
+  bye: 'Thank you for your time. Goodbye.',
+  transfer: 'Connecting you to a counsellor now. Please stay on the line.'
+};
+const QUIET_MS = 700;         // this long without new audio after the last words means the voice is done
+const NO_VOICE_MS = 5000;     // this long without any audio means the voice failed
+const STT_QUIET_MS = 10000;   // audio arriving for this long with no word from the recogniser gets logged
+const CHARS_PER_SECOND = 15;  // rough speaking rate, used to work out how much of a reply was heard
+// A goodbye means the call is over: she should not need the caller to ask her to hang up.
+const GOODBYE = /\b(bye|goodbye|alvida|shukriya aapka|din achha ho|thank you for your time)\b/i;
+const WANTS_CALLBACK = /(call ?back|callback|call kar|phone kar|baat karwa|call karwa|call karna|call kar dena)/i;
+
+const words = t => t.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]+/gu, ' ').split(/\s+/).filter(Boolean);
+const NODS = new Set(('hello hi hey hmm hm mm mhm uh um ah oh okay ok yeah yes yep right sure haan han haa ji achha accha acha theek thik hai ' +
+  'हेलो हैलो हाय हम्म हाँ हां जी अच्छा ठीक है ओके').split(' '));
+const isNod = t => { const w = words(t); return w.length > 0 && w.length <= 4 && w.every(x => NODS.has(x)); };
+
+// The agent's own voice coming back through a loudspeaker.
+function isEcho(text, spoken) {
+  const heard = words(text), said = new Set(words(spoken));
+  return heard.length >= 5 && heard.filter(w => said.has(w)).length / heard.length >= 0.75;
+}
+const startsLikeEcho = (text, spoken) => (' ' + words(spoken).join(' ') + ' ').includes(' ' + words(text).join(' ') + ' ');
+
+// Splits off what is ready to be spoken: early for the first words, in longer pieces after that.
+function cutSpeech(pending, first) {
+  if (pending.length < (first ? 18 : 40)) return ['', pending];
+  let cut = pending.lastIndexOf(' ', first ? 32 : 70);
+  if (cut < (first ? 10 : 25)) cut = pending.indexOf(' ', first ? 18 : 40);
+  return cut < 0 ? ['', pending] : [pending.slice(0, cut + 1), pending.slice(cut + 1)];
+}
+const forVoice = t => t.replace(/[*_#`~]+/g, '');
+
+const HINGLISH = /[\u0900-\u097F]|\b(hai|nahi|haan|kya|kaise|mujhe|aap)\b/i;
+
+function startCall({ id, line, isPhone, phone, direction, known, stt, onClose }) {
+  const startedAt = Date.now();
+  const silenceMs = isPhone ? cfg.SILENCE_MS_PHONE : cfg.SILENCE_MS;
+  const log = (...a) => console.log('[' + id.slice(0, 8) + ']', ...a);
+  const facts = { id, isPhone, phone, lead: null, callback: null };
+  const toolDefs = tools.forCall(isPhone);
+  const transcript = [], latencies = [], queued = [];
+  const usage = { input: 0, cached: 0, output: 0 };
+  let interruptions = 0, closed = false, ending = false, failures = 0, prompts = 0, lastPromptAt = 0, lastText = '', callbackAsked = null;
+  let framesIn = 0, lastSttAt = Date.now(), sttLoggedAt = 0;
+  let turn = null, turnCount = 0, playEnd = 0, lastActive = Date.now();
+  let speaking = false, speechStartAt = 0, speechEndAt = 0, lastPartialAt = 0;
+
+  // The date and what we know sit in the first message, so the long prompt stays the same and stays cached.
+  const history = [{ role: 'user', content: '(The call has just connected. It is ' + store.india().replace('T', ' ') + ' in India, ' +
+    new Date(Date.now() + 5.5 * 3600000).toLocaleDateString('en-IN', { weekday: 'long', timeZone: 'UTC' }) + '. ' +
+    (isPhone ? (direction === 'outbound' ? 'You called them.' : 'They called you.') : 'They are talking through the website, so you do not have their phone number.') +
+    (known && known.name ? ' Their name should be: ' + known.name + '.' : '') +
+    (known && known.interest ? ' Their enquiry: ' + known.interest + '.' : '') + ')' }];
+
+  // Two voice sockets: the one speaking and a warm spare. An interruption moves to the spare
+  // instead of paying for a new connection, so the next reply starts as fast as the first.
+  const makeVoice = () => sarvam.speaker({ log, onAudio: b64 => { if (turn && !closed) hear(turn, b64); } });
+  let voice = makeVoice();
+  let spare = makeVoice();
+  function rotateVoice() {
+    try { voice.close(); } catch (e) {}
+    voice = spare;
+    spare = makeVoice();
+  }
+  const ears = sarvam.listen({
+    encoding: stt.encoding, sampleRate: stt.sampleRate, silenceMs, log, onEvent,
+    onLost() { sayAndEnd(CANNED.trouble, 'technical_problem'); }
+  });
+
+  // ---------- speaking ----------
+  function newTurn(interruptible) {
+    turn = { id: ++turnCount, interruptible, text: '', pending: '', said: false, bytes: 0, held: [], flushed: false,
+      abort: new AbortController(), reply: null, before: 0, then: null, heardAt: speechEndAt, retried: false, timers: {} };
+    line.tell({ type: 'say', turn: turn.id });
+    return turn;
+  }
+  const playedMs = t => Math.max(0, t.bytes / 8 - Math.max(0, playEnd - Date.now()));
+  const audible = () => Boolean(turn && turn.bytes);
+  const callerTalking = () => speaking && Date.now() - Math.max(speechStartAt, lastPartialAt) < 600;
+
+  function hear(t, b64) {
+    clearTimeout(t.timers.quiet);
+    // Do not start talking over someone who has begun to speak again.
+    if (!t.bytes && t.interruptible && callerTalking()) {
+      if (!t.held.length) { t.heldAt = Date.now(); log('turn', t.id, 'audio held: caller still talking'); }
+      t.held.push(b64);
+      clearTimeout(t.timers.held);
+      t.timers.held = setTimeout(function release() {
+        if (callerTalking()) { t.timers.held = setTimeout(release, 150); return; }
+        const held = t.held; t.held = [];
+        if (t.heldAt) log('turn', t.id, 'audio released after ' + (Date.now() - t.heldAt) + 'ms of holding');
+        held.forEach(b => play(t, b));
+        if (t.flushed) waitForQuiet(t);
+      }, 150);
+      return;
+    }
+    if (t.held.length) { t.held.push(b64); return; }
+    play(t, b64);
+    if (t.flushed) waitForQuiet(t);
+  }
+  function play(t, b64) {
+    if (!t.bytes && t.heardAt) {
+      const ms = Date.now() - t.heardAt + silenceMs;
+      latencies.push(ms);
+      log('turn', t.id, 'first audio +' + ms + 'ms', t.flushAt ? '(voice ' + (Date.now() - t.flushAt) + 'ms after flush)' : '');
+      line.tell({ type: 'timings', turn: t.id, perceived_ms: ms });
+    }
+    const size = Buffer.byteLength(b64, 'base64');
+    t.bytes += size;
+    if (t.reply && !t.failed) failures = 0;
+    playEnd = Math.max(playEnd, Date.now()) + size / 8;
+    line.audio(b64, t.id);
+  }
+  function speak(t, text) {
+    const clean = forVoice(text);
+    if (!clean.trim()) return;
+    t.said = true;
+    voice.say(clean);
+  }
+  function flush(t) {
+    t.flushAt = Date.now();
+    if (t.pending.trim()) speak(t, t.pending);
+    t.pending = '';
+    if (t.said) voice.flush();
+  }
+  function finishSpeaking(t) {
+    flush(t);
+    t.flushed = true;
+    t.timers.noVoice = setTimeout(() => {
+      if (t !== turn || t.bytes || t.held.length) return;
+      if (t.retried) { log('turn', t.id, 'has no voice, ending the call rather than leaving a dead line'); failures++; return hangUp('voice_unavailable'); }
+      t.retried = true; log('turn', t.id, 'voice retry');
+      voice.reset(); voice.say(forVoice(t.text)); finishSpeaking(t);
+    }, NO_VOICE_MS);
+    if (t.bytes) waitForQuiet(t);
+  }
+  function waitForQuiet(t) {
+    clearTimeout(t.timers.quiet); clearTimeout(t.timers.lost);
+    t.timers.quiet = setTimeout(() => {
+      line.mark(t.id);
+      // If the other side never confirms, trust our own clock.
+      t.timers.lost = setTimeout(() => done(t), Math.max(0, playEnd - Date.now()) + QUIET_MS);
+    }, QUIET_MS);
+  }
+  function drop(t) { Object.values(t.timers).forEach(clearTimeout); t.abort.abort(); if (turn === t) turn = null; }
+
+  function done(t) {
+    if (t !== turn || closed) return;
+    drop(t);
+    lastActive = Date.now();
+    transcript.push({ who: 'agent', text: t.text.trim() });
+    if (t.then) return hangUp(t.then.end, t.then.transfer);
+    if (GOODBYE.test(t.text)) { log('turn', t.id, 'goodbye spoken, ending the call'); return hangUp('agent_goodbye'); }
+    if (failures >= 3) return sayAndEnd(CANNED.trouble, 'technical_problem');
+    if (queued.length) { queued.splice(0).forEach(x => history.push({ role: 'user', content: x })); respond(false); }
+  }
+
+  function say(text, { interruptible = true, then = null } = {}) {
+    if (closed) return;
+    const t = newTurn(interruptible);
+    t.heardAt = 0; t.text = text; t.then = then;
+    history.push(t.reply = { role: 'assistant', content: text });
+    line.tell({ type: 'say_text', turn: t.id, text });
+    speak(t, text);
+    finishSpeaking(t);
+  }
+  function sayAndEnd(text, outcome) {
+    if (closed || ending) return;
+    ending = true;
+    if (turn) interrupt();
+    say(text, { interruptible: false, then: { end: outcome } });
+    setTimeout(() => hangUp(outcome), 8000).unref();
+  }
+
+  // Stops the agent and keeps only what the caller heard in the history.
+  function interrupt() {
+    const t = turn;
+    if (!t) return;
+    const ms = playedMs(t), total = t.bytes / 8;
+    const complete = t.flushed && total > 0;
+    const heard = complete && ms >= total ? t.text : t.text.slice(0, Math.floor(complete ? t.text.length * ms / total : ms / 1000 * CHARS_PER_SECOND));
+    const cut = heard.length >= t.text.length ? heard : heard.replace(/\S*$/, '').trim();
+    if (t.bytes) { interruptions++; line.clear(); line.tell({ type: 'clear', turn: t.id }); }
+    if (t.said) rotateVoice();
+    playEnd = 0;
+    drop(t);
+
+    // Earlier parts of this reply came with a tool call and stay whole. Only the last part is cut.
+    const lastPart = cut.slice(t.before).trim();
+    if (t.reply) {
+      const usedTool = Array.isArray(t.reply.content) && t.reply.content.some(b => b.type === 'tool_use');
+      if (usedTool) { if (t.then) history.push({ role: 'user', content: '(The caller spoke before you finished, so the call goes on.)' }); }
+      else if (lastPart) t.reply.content = lastPart;
+      else history.splice(history.indexOf(t.reply), 1);
+    } else if (lastPart) history.push({ role: 'assistant', content: lastPart });
+    if (cut.trim()) transcript.push({ who: 'agent', text: cut.trim() });
+    line.tell({ type: 'say_text', turn: t.id, text: cut.trim() });
+  }
+
+  // ---------- thinking ----------
+  async function respond(timed = true) {
+    const t = newTurn(true);
+    if (!timed) t.heardAt = 0;
+    try {
+      for (let round = 0; round < 4 && !(t.then && !t.then.sayMore); round++) {
+        t.before = t.text.length; t.reply = null;
+        let slow;
+        const waitForWords = () => { clearTimeout(slow); slow = setTimeout(() => t.abort.abort(), cfg.LLM_TIMEOUT_MS); };
+        waitForWords();
+        const msg = await brain.reply({
+          history, tools: toolDefs, signal: t.abort.signal,
+          onText(delta) {
+            if (t !== turn) return;
+            waitForWords();
+            t.text += delta; t.pending += delta;
+            for (;;) {
+              const [ready, rest] = cutSpeech(t.pending, !t.said);
+              if (!ready) break;
+              t.pending = rest; speak(t, ready);
+            }
+          }
+        }).finally(() => clearTimeout(slow));
+        usage.input += msg.usage.input_tokens + (msg.usage.cache_creation_input_tokens || 0);
+        usage.cached += msg.usage.cache_read_input_tokens || 0;
+        usage.output += msg.usage.output_tokens;
+        if (t !== turn || closed) return;
+
+        if (msg.stop_reason === 'refusal') { t.text = t.text.slice(0, t.before) + CANNED.refused; t.pending = CANNED.refused; history.push(t.reply = { role: 'assistant', content: CANNED.refused }); break; }
+        const calls = msg.stop_reason === 'tool_use' ? msg.content.filter(b => b.type === 'tool_use') : [];
+        // Only the documented fields: the SDK can add its own, and the API rejects fields it doesn't know.
+        const content = msg.content.filter(b => b.type === 'text' && b.text.trim() || calls.includes(b))
+          .map(b => b.type === 'text' ? { type: 'text', text: b.text } : { type: 'tool_use', id: b.id, name: b.name, input: b.input });
+        if (!content.length) break;
+        history.push(t.reply = { role: 'assistant', content });
+        if (!calls.length) break;
+
+        const results = calls.map(b => {
+          const r = tools.run(b.name, b.input || {}, facts);
+          log('tool', b.name, r.error ? 'refused: ' + r.content : 'ok');
+          if (r.then && !t.then) t.then = r.then;
+          return { type: 'tool_result', tool_use_id: b.id, content: r.content, is_error: Boolean(r.error) };
+        });
+        history.push({ role: 'user', content: results });
+        flush(t);
+        if (t.text && !/\s$/.test(t.text)) t.text += ' ';
+        if (!t.text.trim() && t.then && !t.then.sayMore) break;
+      }
+    } catch (e) {
+      if (t !== turn || closed) return;
+      failures++; t.failed = true; log('reply failed', e.status || '', e.name);
+      const partial = t.text.slice(t.before).trim();
+      if (!t.reply && partial) history.push(t.reply = { role: 'assistant', content: partial });
+    }
+    if (!t.text.trim()) {
+      t.text = t.pending = t.then ? (t.then.transfer ? CANNED.transfer : CANNED.bye) : CANNED.retry;
+      if (!t.then) history.push(t.reply = { role: 'assistant', content: t.text });
+    }
+    log('turn', t.id, 'reply', JSON.stringify(t.text.trim().slice(0, 400)));
+    line.tell({ type: 'say_text', turn: t.id, text: t.text.trim() });
+    finishSpeaking(t);
+  }
+
+  // ---------- listening ----------
+  function onEvent(ev) {
+    if (closed) return;
+    lastSttAt = Date.now();
+    if (ev.event === 'vad.speech_start') { speaking = true; speechStartAt = Date.now(); }
+    else if (ev.event === 'vad.speech_end') { speaking = false; speechEndAt = Date.now(); }
+    else if (ev.event === 'transcript.partial' && ev.text) {
+      lastPartialAt = Date.now();
+      // Words, not noise, stop the agent: a cough or a "haan" while it talks does not.
+      if (audible() && turn.interruptible && !ending && !isNod(ev.text) && words(ev.text).length >= 2 && !startsLikeEcho(ev.text, turn.text)) interrupt();
+    } else if (ev.event === 'transcript.final' && ev.text && ev.text.trim()) onCaller(ev.text.trim());
+  }
+  function onCaller(text) {
+    speaking = false;
+    if (!speechEndAt) speechEndAt = Date.now();
+    if (ending) return;
+    if (audible()) {
+      if (isEcho(text, turn.text)) { log('echo dropped'); return; }
+      const stillTalking = !turn.flushed || playEnd - Date.now() > 1500;
+      if (isNod(text) && stillTalking) return;
+    }
+    lastActive = Date.now(); prompts = 0; lastText = text;
+    if (!callbackAsked && WANTS_CALLBACK.test(text)) { callbackAsked = text; log('caller asked for a callback'); }
+    log('heard', JSON.stringify(text.slice(0, 400)), 'stt+' + (speechEndAt ? Date.now() - speechEndAt : 0) + 'ms');
+    line.tell({ type: 'heard', text });
+    transcript.push({ who: 'caller', text });
+    if (turn && !turn.interruptible) { queued.push(text); return; }
+    if (turn) interrupt();   // also covers someone who carries on after a short pause: one answer, to all of it
+    history.push({ role: 'user', content: text });
+    respond();
+  }
+
+  // ---------- life of the call ----------
+  const watchdog = setInterval(() => {
+    const now = Date.now();
+    // A silent caller looks the same as a stuck recogniser from here, so the log says both.
+    if (!closed && framesIn && now - lastSttAt > STT_QUIET_MS && now - sttLoggedAt > 15000) {
+      sttLoggedAt = now;
+      log('STT QUIET', Math.round((now - lastSttAt) / 1000) + 's without an event while', framesIn, 'audio frames arrived: silent caller or stuck recogniser');
+    }
+    if (closed || ending || turn || callerTalking()) return;
+    if (Date.now() - Math.max(lastActive, speechEndAt, lastPartialAt) < cfg.IDLE_MS) return;
+    if (now - lastPromptAt < cfg.PROMPT_GAP_MS) return;
+    lastPromptAt = now;
+    if (prompts++ >= 2) sayAndEnd(CANNED.idle, 'no_response'); else say(HINGLISH.test(lastText) ? cfg.REPROMPT_HINGLISH : cfg.REPROMPT);
+  }, Math.min(1000, cfg.IDLE_MS / 4));
+  const limit = setTimeout(() => sayAndEnd(CANNED.time, 'time_limit'), cfg.SESSION_MS);
+
+  function hangUp(outcome, transfer) {
+    if (closed) return;
+    closed = true;
+    clearInterval(watchdog); clearTimeout(limit);
+    if (turn) { const t = turn; transcript.push({ who: 'agent', text: t.text.trim() }); drop(t); }
+    ears.close(); voice.close(); try { spare.close(); } catch (e) {}
+    const sorted = latencies.slice().sort((a, b) => a - b);
+    const call = {
+      call: id, channel: isPhone ? 'phone' : 'web', direction, phone, outcome,
+      startedAt: new Date(startedAt).toISOString(), seconds: Math.round((Date.now() - startedAt) / 1000),
+      callerTurns: transcript.filter(x => x.who === 'caller').length, interruptions, callback_asked: callbackAsked,
+      latencies: sorted, usage
+    };
+    store.record('call', call);
+    store.saveCall(id, Object.assign({}, call, { lead: facts.lead, callback: facts.callback, transcript }));
+    log('ended', outcome, call.seconds + 's');
+    line.end(outcome, Boolean(transfer));
+    onClose({ call, transcript, lead: facts.lead, callback: facts.callback });
+  }
+
+  // An outbound call to a named person greets them by name; the default opening is untouched.
+  const firstName = known && known.name ? String(known.name).trim().split(/\s+/)[0] : '';
+  const opening = firstName ? cfg.OPENING.replace(/^Hi, /, 'Hi ' + firstName + ', ') : cfg.OPENING;
+  say(opening, { interruptible: false });
+
+  return {
+    id,
+    // Facts from the student database, added after the greeting so the greeting never waits.
+    setKnown(facts) {
+      if (!facts || closed) return;
+      const bits = [];
+      if (facts.name) bits.push('name: ' + facts.name);
+      if (facts.interest) bits.push('enquiry: ' + facts.interest);
+      if (facts.stage) bits.push('stage: ' + facts.stage);
+      if (facts.consent) bits.push('consent to calls: ' + facts.consent);
+      if (!bits.length) return;
+      history.splice(1, 0, { role: 'user', content: '(From our student database: ' + bits.join('; ') + '. Do not read this out, just use it.)' });
+      log('crm facts loaded:', bits.join('; '));
+    },
+    audio(buf) { framesIn++; ears.audio(buf); },
+    marked: n => { if (turn && turn.id === n && turn.flushed) done(turn); },
+    hangUp
+  };
+}
+
+module.exports = { startCall, isNod, isEcho, cutSpeech };

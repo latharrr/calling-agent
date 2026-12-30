@@ -3,6 +3,9 @@
 .env.*
 !.env.example
 node_modules/
+# caller names, numbers and conversations
+data/
+*.csv
 prompt.txt
 *.log
 .DS_Store
