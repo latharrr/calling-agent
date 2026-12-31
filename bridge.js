@@ -70,6 +70,19 @@ async function afterCall({ call, transcript, lead, callback }) {
       store.record('summary', Object.assign({ call: call.call }, notes));
     } catch (e) { console.error('[' + call.call.slice(0, 8) + '] no summary:', e.message); }
   }
+  // A lead the conversation produced but no tool saved: the summary already read the whole call,
+  // so the fields it found become the lead. STORE_LEADS still decides whether it reaches the disk.
+  if (!lead && notes) {
+    const found = {};
+    for (const k of ['course', 'country', 'intake', 'english_test']) {
+      if (typeof notes[k] === 'string' && notes[k].trim()) found[k] = notes[k].trim();
+    }
+    if (Object.keys(found).length) {
+      lead = Object.assign({ source: 'summary' }, found);
+      store.record('lead', { call: call.call, phone: call.phone, lead });
+      console.log('[' + call.call.slice(0, 8) + '] lead recovered from the summary: ' + Object.keys(found).join(', '));
+    }
+  }
   if (call.callback_asked && !callback && call.outcome !== 'do_not_call') {
     store.record('callback_requested', { call: call.call, phone: (lead && lead.phone) || call.phone });
     console.log('[' + call.call.slice(0, 8) + '] caller asked for a callback and none was booked; number recorded for the counsellor');

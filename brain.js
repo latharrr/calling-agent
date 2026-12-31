@@ -60,11 +60,15 @@ function reply({ history, tools, signal, onText, maxTokens }) {
 
 const SUMMARY = {
   type: 'object', additionalProperties: false,
-  required: ['summary', 'interest', 'next_step', 'owner_note'],
+  required: ['summary', 'interest', 'next_step', 'owner_note', 'course', 'country', 'intake', 'english_test'],
   properties: {
     summary: { type: 'string', description: 'Two or three sentences in English: who called, what they want, what was agreed' },
     interest: { type: 'string', enum: ['hot', 'warm', 'cold', 'none'] },
     next_step: { type: 'string', description: 'The one thing a counsellor should do next, or "Nothing"' },
+    course: { type: 'string', description: 'What they want to study, as they said it. Empty string if not said.' },
+    country: { type: 'string', description: 'Where they want to study. Empty string if not said.' },
+    intake: { type: 'string', description: 'When they want to start. Empty string if not said.' },
+    english_test: { type: 'string', description: 'IELTS, PTE or TOEFL: taken or pending, with the score if given. Empty string if not said.' },
     owner_note: { type: 'string', description: 'Three short lines in Hinglish for the owner, plain text, no markdown, no bullet symbols: (1) what the caller discussed, in one line, (2) how the call went and where it got stuck, if it did, (3) what to do next. Keep it under 300 characters.' }
   }
 };

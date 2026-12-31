@@ -53,7 +53,8 @@ function isFarewell(text) {
 }
 // The recogniser writes Hindi words in Devanagari and English ones in Latin, often in one sentence.
 // A callback asked for in English, Hinglish or Hindi must not be lost because the wording was new.
-const WANTS_CALLBACK = /call ?back|callback|call (me|us) (back|later|tomorrow)|call kar (dena|l dena|lena|l lena)|call kar dena hai|call karna|call karwa|phone karna|phone kar dena|baat karwa|baat karvana|(call|phone|कॉल|कोल|फ\u093C?ोन) ?(kar|कर|बैक|कर देना|कर लेना|करवा)/i;
+// A plain agreement counts: "sure, have them call", "yes, someone can call me".
+const WANTS_CALLBACK = /call ?back|callback|call (me|us) (back|later|tomorrow|anytime|any time)|(can|may|could) call me|have (them|him|her|someone|somebody) call|someone call me|somebody call me|ask (them|him|her) to call|call kar (dena|l dena|lena|l lena|lijiye)|call kar dena hai|call karna|call karwa|phone karna|phone kar dena|baat karwa|baat karvana|(call|phone|कॉल|कोल|फ\u093C?ोन) ?(kar|कर|बैक|कर देना|कर लेना|करवा)/i;
 
 const words = t => t.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]+/gu, ' ').split(/\s+/).filter(Boolean);
 const NODS = new Set(('hello hi hey hmm hm mm mhm uh um ah oh okay ok yeah yes yep right sure haan han haa ji achha accha acha theek thik hai ' +
